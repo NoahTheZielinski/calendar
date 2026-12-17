@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tasks</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="login" hidden>
+  <h1>Tasks</h1>
+  <form id="loginForm">
+    <label>Worker URL<input id="url" type="url" required></label>
+    <label>API key<input id="key" type="password" autocomplete="current-password" required></label>
+    <p id="loginErr" class="err" role="alert"></p>
+    <button class="primary">Connect</button>
+    <p class="hint">Your key is saved in this browser only.</p>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <div>
+      <h1 id="date"></h1>
+      <p id="summary"></p>
+    </div>
+    <div class="row">
+      <button id="refresh" title="Refresh" aria-label="Refresh">Refresh</button>
+      <button id="logout">Sign out</button>
+    </div>
+  </header>
+  <form id="quick">
+    <input id="quickText" placeholder="Add a task. Try: call mom #family !high @fri" autocomplete="off">
+    <button class="primary">Add</button>
+    <button type="button" id="moreBtn">Details</button>
+  </form>
+  <nav id="chips" aria-label="Filter"></nav>
+  <div class="row filters"><input id="search" type="search" placeholder="Search tasks"><div id="tags"></div></div>
+  <div id="list"></div>
+</div>
+
+<dialog id="dlg">
+  <form id="edit" method="dialog">
+    <h2 id="dlgTitle"></h2>
+    <label>Task<input id="fText" required></label>
+    <div class="grid">
+      <label>Due date<input id="fDate" type="date"></label>
+      <label>Time<input id="fTime" type="time"></label>
+      <label>Priority<select id="fPri"><option>low</option><option selected>normal</option><option>high</option></select></label>
+      <label>Repeat<select id="fRep"><option value="none">Never</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label>
+    </div>
+    <label>Tags<input id="fTags" placeholder="home, errands"></label>
+    <label>Notes<textarea id="fNotes" rows="3"></textarea></label>
+    <div class="row end">
+      <button type="button" id="fDel" class="danger">Delete task</button>
+      <span class="grow"></span>
+      <button type="button" id="fCancel">Cancel</button>
+      <button class="primary">Save task</button>
+    </div>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>
