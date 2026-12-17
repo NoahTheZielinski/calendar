@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tasks</title>
+<title>Planner</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <main id="login" hidden>
-  <h1>Tasks</h1>
+  <h1>Planner</h1>
   <form id="loginForm">
     <label>Worker URL<input id="url" type="url" required></label>
     <label>API key<input id="key" type="password" autocomplete="current-password" required></label>
@@ -29,14 +29,52 @@
       <button id="logout">Sign out</button>
     </div>
   </header>
-  <form id="quick">
-    <input id="quickText" placeholder="Add a task. Try: call mom #family !high @fri" autocomplete="off">
-    <button class="primary">Add</button>
-    <button type="button" id="moreBtn">Details</button>
-  </form>
-  <nav id="chips" aria-label="Filter"></nav>
-  <div class="row filters"><input id="search" type="search" placeholder="Search tasks"><div id="tags"></div></div>
-  <div id="list"></div>
+
+  <nav id="tabs" aria-label="Section">
+    <button data-view="tasks" aria-pressed="true">Tasks</button>
+    <button data-view="cal" aria-pressed="false">Calendar</button>
+    <button data-view="notes" aria-pressed="false">Notes</button>
+  </nav>
+
+  <section id="view-tasks">
+    <form id="quick">
+      <input id="quickText" placeholder="Add a task. Try: call mom #family !high @fri" autocomplete="off">
+      <button class="primary">Add</button>
+      <button type="button" id="moreBtn">Details</button>
+    </form>
+    <nav id="chips" aria-label="Filter"></nav>
+    <div class="row filters"><input id="search" type="search" placeholder="Search tasks"><div id="tags"></div></div>
+    <div id="list"></div>
+  </section>
+
+  <section id="view-cal" hidden>
+    <div class="row calbar">
+      <button id="prev" aria-label="Previous month">‹</button>
+      <h2 id="monthLabel"></h2>
+      <button id="next" aria-label="Next month">›</button>
+      <span class="grow"></span>
+      <button id="todayBtn">Today</button>
+    </div>
+    <div id="cal" class="cal"></div>
+    <div id="day">
+      <div class="row">
+        <h2 id="dayTitle"></h2>
+        <span class="grow"></span>
+        <button id="addEvent" class="primary">Add event</button>
+      </div>
+      <div id="dayEvents"></div>
+      <div id="dayTasks"></div>
+    </div>
+  </section>
+
+  <section id="view-notes" hidden>
+    <div class="row">
+      <input id="noteSearch" type="search" placeholder="Search notes" class="grow">
+      <button id="newNote" class="primary">New note</button>
+    </div>
+    <div id="noteTags"></div>
+    <div id="notes"></div>
+  </section>
 </div>
 
 <dialog id="dlg">
@@ -59,6 +97,53 @@
     </div>
   </form>
 </dialog>
+
+<dialog id="edlg">
+  <form id="eForm">
+    <h2 id="eHead"></h2>
+    <label>Title<input id="eTitle" required></label>
+    <label class="inline"><input type="checkbox" id="eAll"> All day</label>
+    <div class="grid">
+      <label>Start date<input id="eSD" type="date" required></label>
+      <label id="eSTL">Start time<input id="eST" type="time"></label>
+      <label>End date<input id="eED" type="date"></label>
+      <label id="eETL">End time<input id="eET" type="time"></label>
+    </div>
+    <label>Location<input id="eLoc"></label>
+    <div class="grid">
+      <label>Repeat<select id="eRep"><option value="none">Never</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>
+      <label id="eUL">Repeat until<input id="eUntil" type="date"></label>
+    </div>
+    <label>Tags<input id="eTags" placeholder="work, family"></label>
+    <label>Notes<textarea id="eNotes" rows="3"></textarea></label>
+    <p id="eHint" class="hint" hidden>This edits every occurrence of the repeating event.</p>
+    <p id="eErr" class="err" role="alert"></p>
+    <div class="row end">
+      <button type="button" id="eDel" class="danger">Delete event</button>
+      <span class="grow"></span>
+      <button type="button" id="eCancel">Cancel</button>
+      <button class="primary">Save event</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="ndlg">
+  <form id="nForm">
+    <h2 id="nHead"></h2>
+    <label>Title<input id="nTitle" placeholder="Optional. Uses the first line if empty"></label>
+    <label>Note<textarea id="nBody" rows="14"></textarea></label>
+    <label>Tags<input id="nTags" placeholder="ideas, work"></label>
+    <label class="inline"><input type="checkbox" id="nPin"> Pinned</label>
+    <p id="nErr" class="err" role="alert"></p>
+    <div class="row end">
+      <button type="button" id="nDel" class="danger">Delete note</button>
+      <span class="grow"></span>
+      <button type="button" id="nCancel">Cancel</button>
+      <button class="primary">Save note</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="toast" role="status"></div>
 <script src="app.js"></script>
 </body>
