@@ -143,3 +143,44 @@ dialog h3 { margin: 22px 0 4px; font-size: 1rem; }
 .keyout p { margin: 0 0 8px; }
 .keyout input { margin: 0; font-family: ui-monospace, Menlo, monospace; font-size: 0.85rem; }
 code { font-family: ui-monospace, Menlo, monospace; font-size: 0.85em; overflow-wrap: anywhere; }
+
+/* projects */
+select.scope { width: auto; max-width: 14em; margin: 0; padding: 7px 9px; }
+.filters select.scope { flex: 0 1 auto; min-width: 0; }
+.proj .meta span + span::before { content: "·"; margin-right: 10px; }
+#projDetail > .row { margin-bottom: 10px; }
+#projName { font-size: 1.5rem; margin: 6px 0 2px; }
+.pdesc { margin: 0 0 14px; color: var(--mute); white-space: pre-wrap; }
+#pQuick { margin-bottom: 8px; }
+#pQuick input { margin: 0; }
+.ptools { margin-bottom: 4px; }
+#projBody .group { margin-top: 22px; }
+.empty.small { padding: 12px 0; text-align: left; font-size: 0.9rem; }
+.pitem { position: relative; }
+.pitem .unlink { position: absolute; top: 6px; right: 6px; padding: 0 7px; line-height: 1.3; font-size: 1.05rem; color: var(--mute); border-color: transparent; background: none; opacity: 0; }
+.pitem:hover .unlink, .pitem .unlink:focus-visible { opacity: 1; }
+@media (hover: none) { .pitem .unlink { opacity: 0.7; } }
+.pitem .task, .pitem .note { padding-right: 34px; }
+.portion { margin-top: 14px; padding: 12px 12px 4px; background: color-mix(in srgb, var(--card) 55%, var(--bg)); border: 1px solid var(--line); border-radius: var(--radius); }
+.portion h3 { margin: 0; font-size: 1.05rem; }
+.portion .row button { padding: 4px 10px; font-size: 0.85rem; }
+.portion.flash { outline: 2px solid var(--accent); }
+.pnotes { margin: 6px 0 0; color: var(--mute); font-size: 0.9rem; white-space: pre-wrap; }
+.lchips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.lchip { display: inline-flex; border: 1px solid var(--accent); border-radius: 99px; overflow: hidden; }
+.lchip.back { border-style: dashed; }
+.lchip button { padding: 2px 10px; border: 0; border-radius: 0; background: none; font-size: 0.85rem; color: var(--accent); }
+.lchip .lx { padding: 2px 8px 2px 4px; color: var(--mute); }
+.projpick { margin: 12px 0 0; padding: 6px 12px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.projpick legend { padding: 0 6px; font-size: 0.85rem; color: var(--mute); }
+.projpick .picks { max-height: 9.5em; overflow: auto; }
+.projpick label.inline { margin-top: 6px; }
+.projpick label.sub { margin-left: 22px; font-size: 0.9rem; color: var(--mute); }
+#prdlg, #podlg { width: min(480px, calc(100vw - 24px)); }
+#lkdlg { width: min(560px, calc(100vw - 24px)); }
+#lkdlg input[type="search"] { margin: 0 0 4px; }
+#lkList { max-height: 52vh; overflow: auto; margin-top: 6px; }
+#lkList h3 { margin: 14px 0 2px; font-size: 0.85rem; color: var(--mute); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.lkrow { align-items: flex-start; padding: 6px 2px; margin: 0; border-bottom: 1px solid var(--line); }
+.lkrow input { margin-top: 4px; }
+.lkrow small { display: block; color: var(--mute); font-size: 0.8rem; }
