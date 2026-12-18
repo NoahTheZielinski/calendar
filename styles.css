@@ -15,9 +15,10 @@
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 h1, h2 { margin: 0; font-weight: 650; letter-spacing: -0.02em; }
-#app, #login { max-width: 720px; margin: 0 auto; padding: 24px 16px 80px; }
-#login { padding-top: 15vh; max-width: 380px; }
-#login h1 { font-size: 2rem; margin-bottom: 16px; }
+#app, #login, #setup { max-width: 720px; margin: 0 auto; padding: 24px 16px 80px; }
+#login, #setup { padding-top: 12vh; max-width: 400px; }
+#setup { max-width: 460px; }
+#login h1, #setup h1 { font-size: 2rem; margin-bottom: 16px; }
 header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
 header h1 { font-size: 1.9rem; font-variant-numeric: tabular-nums; }
 #summary { margin: 4px 0 0; color: var(--mute); }
@@ -118,3 +119,27 @@ textarea { resize: vertical; }
 
 #refresh.dirty { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 button:disabled { opacity: 0.6; cursor: default; }
+
+/* accounts, profiles, connector keys */
+button.wide { display: block; width: 100%; margin-top: 14px; }
+button.plain { border-color: transparent; background: none; color: var(--mute); }
+.seg { display: flex; gap: 6px; margin: 16px 0 4px; }
+.seg button { flex: 1; padding: 7px 6px; font-size: 0.9rem; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); font-weight: 600; }
+.found { padding: 10px 12px; margin: 0 0 4px; background: color-mix(in srgb, var(--ok) 14%, var(--card)); border: 1px solid var(--ok); border-radius: var(--radius); }
+#profileSel { width: auto; max-width: 11em; margin: 0; padding: 7px 9px; }
+dialog h3 { margin: 22px 0 4px; font-size: 1rem; }
+#acdlg { width: min(600px, calc(100vw - 24px)); }
+.item { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 9px 10px; margin-top: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.item .info { flex: 1; min-width: 12em; }
+.item .sub { color: var(--mute); font-size: 0.85rem; }
+.item button { padding: 4px 10px; font-size: 0.85rem; }
+.pill { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 99px; font-size: 0.75rem; background: var(--accent); color: var(--accent-ink); vertical-align: 1px; }
+.pill.warn { background: var(--late); color: #fff; }
+.addrow { margin-top: 10px; align-items: flex-end; }
+.addrow input { margin: 0; flex: 1; min-width: 8em; }
+.addrow label { margin-top: 0; }
+.keyout { margin-top: 12px; padding: 12px; border: 1px solid var(--ok); border-radius: var(--radius); background: color-mix(in srgb, var(--ok) 10%, var(--card)); }
+.keyout p { margin: 0 0 8px; }
+.keyout input { margin: 0; font-family: ui-monospace, Menlo, monospace; font-size: 0.85rem; }
+code { font-family: ui-monospace, Menlo, monospace; font-size: 0.85em; overflow-wrap: anywhere; }
