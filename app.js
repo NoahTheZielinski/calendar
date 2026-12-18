@@ -3,12 +3,13 @@ const KEY_URL = "tasks.url", KEY_SESSION = "tasks.session", KEY_PROFILE = "tasks
 const KEY_KEY = "tasks.key"; // the pre-account API key. Only ever read to detect an old install and move it to an account.
 const $ = (s) => document.querySelector(s);
 const state = {
-  tasks: [], events: [], notes: [], today: "", now: "",
+  tasks: [], events: [], notes: [], projects: [], portions: [], evAll: [], today: "", now: "", // evAll: every event once (not expanded), so projects can show events outside the loaded window
+  scope: { tasks: "", cal: "", notes: "" }, openProject: null, // scope: project/portion filter per tab ("" all, "none", "p:<id>", "s:<id>")
   view: "tasks", filter: "open", tag: null, q: "", editing: null,
   month: "", sel: "", editingEvent: null,
   nq: "", ntag: null, editingNote: null, noteSnap: "",
   queue: [], sent: new Set(), syncing: false, again: false, seq: 0, tmp: 0, map: {}, tmpReal: {}, win: null,
-  base: { tasks: [], notes: [], events: [] }, // the server's copy as of the last sync
+  base: { tasks: [], notes: [], events: [], projects: [], portions: [] }, // the server's copy as of the last sync
   account: null, profiles: [], profile: null, legacyKey: "", // who is signed in, and which profile is on screen
 };
 
@@ -76,7 +77,12 @@ const tgt = (item) => item.id > 0 ? { id: item.id } : state.tmpReal[item.id] ? {
 
 function applyLocal(op) {
   const id = op.op === "create" ? op.tmp : idOf(op), d = op.data || {}, now = new Date().toISOString();
-  if (op.op === "delete") { state[op.kind] = state[op.kind].filter((x) => x.id !== id); return; }
+  if (op.op === "delete") {
+    state[op.kind] = state[op.kind].filter((x) => x.id !== id);
+    if (op.kind === "events") state.evAll = state.evAll.filter((x) => x.id !== id);
+    if (op.kind === "projects") state.portions = state.portions.filter((x) => x.project_id !== id);
+    return;
+  }
   if (op.kind === "tasks") {
     if (op.op === "create") state.tasks.push({ id, text: d.text, done: false, created: now, completed: null, due: d.due || null, priority: d.priority || "normal", tags: lower(d.tags), notes: d.notes || "", repeat: d.repeat && d.repeat !== "none" ? d.repeat : null });
     else {
@@ -100,10 +106,21 @@ function applyLocal(op) {
       if ("pinned" in d) n.pinned = d.pinned;
       if ("title" in d) n.title = d.title || autoTitle(n.body);
     }
+  } else if (op.kind === "projects" || op.kind === "portions") {
+    applyContainer(op, id, d, now);
   } else if (op.op === "create") { // events: state.events holds expanded occurrences
     const rep = d.repeat && d.repeat !== "none" ? d.repeat : null;
+    state.evAll.push({ id, title: d.title, start: d.start, end: d.end || null, location: d.location || "", notes: d.notes || "", tags: lower(d.tags), repeat: rep, until: d.until || null });
     state.events.push({ id, title: d.title, start: d.start, end: d.end || null, location: d.location || "", notes: d.notes || "", tags: lower(d.tags), repeat: rep, until: d.until || null, allDay: d.start.length === 10, recurring: !!rep, seriesStart: d.start, seriesEnd: d.end || null });
   } else {
+    const s = state.evAll.find((x) => x.id === id); // the series record: dates change on screen at once, even for repeating events
+    if (s) {
+      for (const k of ["title", "location", "notes"]) if (k in d) s[k] = d[k];
+      if ("tags" in d) s.tags = lower(d.tags);
+      if ("start" in d) { s.start = d.start; s.end = d.end || null; }
+      if ("repeat" in d) s.repeat = d.repeat === "none" ? null : d.repeat;
+      if ("until" in d) s.until = d.until || null;
+    }
     for (const e of state.events.filter((x) => x.id === id)) {
       for (const k of ["title", "location", "notes"]) if (k in d) e[k] = d[k];
       if ("tags" in d) e.tags = lower(d.tags);
@@ -111,6 +128,44 @@ function applyLocal(op) {
       if (!e.recurring && "start" in d) Object.assign(e, { start: d.start, end: d.end || null, allDay: d.start.length === 10, seriesStart: d.start, seriesEnd: d.end || null });
     }
   }
+}
+// Projects and portions hold their contents as `links` ("task:12", "event:3", "note:5", and "portion:2" on a portion).
+// Edits to them are deltas (link_add / link_remove), so two devices adding different things don't overwrite each other.
+const withLinks = (cur, d) => { const rem = new Set(d.link_remove || []); return [...new Set([...cur.filter((r) => !rem.has(r)), ...(d.link_add || [])])]; };
+function applyContainer(op, id, d, now) {
+  const list = state[op.kind], isP = op.kind === "projects";
+  if (op.op === "create") {
+    const o = { id, name: d.name, links: withLinks([], d), created: now, updated: now };
+    if (isP) o.description = d.description || ""; else Object.assign(o, { project_id: d.project_id, notes: d.notes || "" });
+    list.push(o);
+    return;
+  }
+  const o = list.find((x) => x.id === id);
+  if (!o) return;
+  if ("name" in d) o.name = d.name;
+  if (isP && "description" in d) o.description = d.description;
+  if (!isP && "notes" in d) o.notes = d.notes;
+  if (d.link_add || d.link_remove) o.links = withLinks(o.links, d);
+}
+function mergeData(a, b) { // folds a later edit into an earlier unsent one
+  const { link_add: add2 = [], link_remove: rem2 = [], ...rest } = b;
+  Object.assign(a, rest);
+  if (add2.length || rem2.length || a.link_add || a.link_remove) {
+    const add1 = a.link_add || [], rem1 = a.link_remove || [];
+    a.link_add = [...new Set([...add1.filter((r) => !rem2.includes(r)), ...add2])];
+    a.link_remove = [...new Set([...rem1.filter((r) => !add2.includes(r)), ...rem2])];
+  }
+  return a;
+}
+// Items made this session have negative ids until the server answers. By send time some are real: swap those in.
+const realRef = (r) => { const m = /^([a-z]+):(-\d+)$/.exec(r); return m && state.tmpReal[m[2]] ? m[1] + ":" + state.tmpReal[m[2]] : r; };
+function wire(o) {
+  const d = o.data;
+  if (!d || !(d.project_id < 0 || d.link_add || d.link_remove)) return o;
+  const n = { ...d };
+  if (n.project_id < 0 && state.tmpReal[n.project_id]) n.project_id = state.tmpReal[n.project_id];
+  for (const f of ["link_add", "link_remove"]) if (n[f]) n[f] = n[f].map(realRef);
+  return { ...o, data: n };
 }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const norm = (k, v) => k === "tags" ? lower(v) : ["due", "end", "repeat", "until"].includes(k) ? (v === "" || v === "none" || v == null ? null : v) : v;
@@ -127,7 +182,7 @@ function queueOp(op) {
   if (op.op === "delete" && op.ref) {
     const cr = state.queue.find((o) => o.opId === op.ref);
     if (cr && !state.sent.has(cr.opId) && !cr.flushed) {
-      state.queue = state.queue.filter((o) => o.opId !== cr.opId && o.ref !== cr.opId);
+      state.queue = state.queue.filter((o) => o.opId !== cr.opId && o.ref !== cr.opId && !(cr.kind === "projects" && o.data?.project_id === cr.tmp));
       state[op.kind] = state[op.kind].filter((x) => x.id !== cr.tmp);
       saveQueue();
       if (state.today) render();
@@ -140,7 +195,7 @@ function queueOp(op) {
   let cur = op, safe = !state.syncing;
   if (prev) { // fold into the earlier unsent edit of the same item
     if (prev.flushed) { delete prev.data.if_updated; delete op.data.if_updated; prev.flushed = false; prev.opId = op.opId; safe = false; }
-    Object.assign(prev.data, op.data);
+    mergeData(prev.data, op.data);
     cur = prev;
   } else state.queue.push(op);
   applyLocal(op);
@@ -158,11 +213,15 @@ async function sync() {
       state.again = false;
       const batch = state.queue.slice(0, 200), center = state.month || monthStart(localToday());
       state.sent = new Set(batch.map((o) => o.opId));
-      const r = await api("/api/sync", { method: "POST", body: { ops: batch, from: shift(center, -92), to: shift(center, 400) } });
+      const r = await api("/api/sync", { method: "POST", body: { ops: batch.map(wire), from: shift(center, -92), to: shift(center, 400) } });
       state.queue = state.queue.filter((o) => !state.sent.has(o.opId));
       for (const o of batch) if (o.op === "create" && r.created[o.opId]) state.tmpReal[o.tmp] = r.created[o.opId];
-      Object.assign(state, { tasks: r.tasks, notes: r.notes, events: r.events, today: r.today, now: r.now, win: [r.from, r.to], map: { ...state.map, ...r.created } });
-      state.base = JSON.parse(JSON.stringify({ tasks: r.tasks, notes: r.notes, events: r.events }));
+      Object.assign(state, { tasks: r.tasks, notes: r.notes, events: r.events, projects: r.projects || [], portions: r.portions || [], evAll: r.eventsAll || [], today: r.today, now: r.now, win: [r.from, r.to], map: { ...state.map, ...r.created } });
+      state.base = JSON.parse(JSON.stringify({ tasks: r.tasks, notes: r.notes, events: r.events, projects: state.projects, portions: state.portions }));
+      // What was on screen under a temporary id now has its real one.
+      const real = (n) => state.tmpReal[n] || n;
+      if (state.openProject < 0 && state.tmpReal[state.openProject]) { state.openProject = state.tmpReal[state.openProject]; history.replaceState(null, "", "#project=" + state.openProject); }
+      for (const v in state.scope) { const m = /^([ps]):(-\d+)$/.exec(state.scope[v]); if (m) state.scope[v] = m[1] + ":" + real(m[2]); }
       if (!state.month) { state.month = monthStart(state.today); state.sel = state.today; }
       for (const o of state.queue) applyLocal(o); // edits made while the request was in flight go back on top
       for (const err of r.errors) {
@@ -182,7 +241,7 @@ const load = () => sync();
 // so if this request is cut off the edits are simply sent again (the server skips what it already applied).
 function flushOnExit() {
   if (!state.queue.length || state.syncing || $("#app").hidden || !state.month || !state.profile) return;
-  const body = JSON.stringify({ ops: state.queue.slice(0, 200), from: shift(state.month, -92), to: shift(state.month, 400) });
+  const body = JSON.stringify({ ops: state.queue.slice(0, 200).map(wire), from: shift(state.month, -92), to: shift(state.month, 400) });
   if (body.length > 60000) return; // too big for a background request: stays queued for next visit
   for (const o of state.queue) o.flushed = true;
   saveQueue();
@@ -216,9 +275,9 @@ function taskHTML(t) {
     <div><div class="title">${esc(t.text)}</div>${bits ? `<div class="meta">${bits}</div>` : ""}${t.notes ? `<div class="notes">${esc(t.notes)}</div>` : ""}</div>
     <button class="edit">Edit</button></article>`;
 }
-function counts() {
+function counts(list = state.tasks) {
   const c = { open: 0, today: 0, overdue: 0, done: 0 };
-  for (const t of state.tasks) {
+  for (const t of list) {
     const b = bucket(t);
     if (b === "done") c.done++; else c.open++;
     if (b === "overdue") c.overdue++; if (b === "today") c.today++;
@@ -226,7 +285,7 @@ function counts() {
   return c;
 }
 function renderTasks() {
-  const all = state.tasks, q = state.q.toLowerCase(), c = counts();
+  const inScope = memberOf(state.scope.tasks), all = state.tasks.filter((t) => inScope("task:" + t.id)), q = state.q.toLowerCase(), c = counts(all);
   const chips = [["open", "Open", c.open], ["today", "Today", c.today + c.overdue], ["overdue", "Overdue", c.overdue], ["done", "Done", c.done], ["all", "All", all.length]];
   $("#chips").innerHTML = chips.map(([k, l, n]) => `<button class="chip" data-f="${k}" aria-pressed="${state.filter === k}">${l} ${n}</button>`).join("");
   const tags = [...new Set(all.flatMap((t) => t.tags))].sort();
@@ -243,13 +302,14 @@ function renderTasks() {
     const l2 = shown.filter((t) => bucket(t) === k);
     return l2.length ? `<section class="group ${k}"><h2>${l}</h2>${l2.map(taskHTML).join("")}</section>` : "";
   }).join("");
-  $("#list").innerHTML = html || `<p class="empty">${all.length ? "Nothing matches this filter." : "No tasks yet. Add one above."}</p>`;
+  $("#list").innerHTML = html || `<p class="empty">${all.length ? "Nothing matches this filter." : state.tasks.length ? "No tasks here yet." : "No tasks yet. Add one above."}</p>`;
 }
 
 // ---------- calendar ----------
 const byStart = (a, b) => a.start.localeCompare(b.start) || a.title.localeCompare(b.title);
-const eventsOn = (d) => state.events.filter((e) => e.start.slice(0, 10) <= d && (e.end || e.start).slice(0, 10) >= d).sort(byStart);
-const tasksOn = (d) => state.tasks.filter((t) => !t.done && dpart(t) === d);
+const allEventsOn = (d) => state.events.filter((e) => e.start.slice(0, 10) <= d && (e.end || e.start).slice(0, 10) >= d).sort(byStart);
+const allTasksOn = (d) => state.tasks.filter((t) => !t.done && dpart(t) === d);
+const eventsOn = allEventsOn; // the header summary counts everything; the month grid shadows these with scoped versions
 function evTime(e) {
   const sd = e.start.slice(0, 10), ed = (e.end || e.start).slice(0, 10);
   if (e.allDay) return sd === ed ? "All day" : `All day, ${sd} to ${ed}`;
@@ -264,7 +324,8 @@ function eventHTML(e) {
     <button class="edit">Edit</button></article>`;
 }
 function renderCal() {
-  const first = state.month, [from] = gridRange(first), mo = first.slice(0, 7);
+  const first = state.month, [from] = gridRange(first), mo = first.slice(0, 7), inScope = memberOf(state.scope.cal);
+  const eventsOn = (d) => allEventsOn(d).filter((e) => inScope("event:" + e.id)), tasksOn = (d) => allTasksOn(d).filter((t) => inScope("task:" + t.id));
   $("#monthLabel").textContent = new Date(first + "T00:00:00Z").toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
   let html = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<div class="dow">${d}</div>`).join("");
   for (let i = 0; i < 42; i++) {
@@ -302,8 +363,9 @@ function renderNotes() {
   const q = state.nq.toLowerCase();
   const tags = [...new Set(state.notes.flatMap((n) => n.tags))].sort();
   $("#noteTags").innerHTML = tags.map((x) => `<button class="tagbtn" data-tag="${esc(x)}" aria-pressed="${state.ntag === x}">#${esc(x)}</button>`).join("");
+  const inScope = memberOf(state.scope.notes);
   const shown = state.notes
-    .filter((n) => (!state.ntag || n.tags.includes(state.ntag)) && (!q || `${n.title} ${n.body} ${n.tags.join(" ")}`.toLowerCase().includes(q)))
+    .filter((n) => inScope("note:" + n.id) && (!state.ntag || n.tags.includes(state.ntag)) && (!q || `${n.title} ${n.body} ${n.tags.join(" ")}`.toLowerCase().includes(q)))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated.localeCompare(a.updated));
   $("#notes").innerHTML = shown.length ? shown.map(noteHTML).join("") : `<p class="empty">${state.notes.length ? "No notes match." : "No notes yet. Start one above."}</p>`;
 }
@@ -322,10 +384,171 @@ function render() {
   if (evToday) bits.push(`${evToday} event${evToday === 1 ? "" : "s"} today`);
   $("#summary").innerHTML = bits.length ? bits.join(", ") : `${c.open} open, nothing due today`;
   document.querySelectorAll("#tabs button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === state.view)));
-  for (const v of ["tasks", "cal", "notes"]) $("#view-" + v).hidden = state.view !== v;
+  for (const v of ["tasks", "cal", "notes", "projects"]) $("#view-" + v).hidden = state.view !== v;
+  renderScopes();
   if (state.view === "tasks") renderTasks();
   else if (state.view === "cal") renderCal();
-  else renderNotes();
+  else if (state.view === "notes") renderNotes();
+  else renderProjects();
+}
+
+// ---------- projects ----------
+// A project holds tasks, events and notes (project.links) and is split into portions. A portion links to tasks, events, notes
+// and other portions. Items don't know their project: membership lives only in these links.
+const byName = (a, b) => a.name.localeCompare(b.name);
+const portionsOf = (pid) => state.portions.filter((s) => s.project_id === pid).sort((a, b) => a.id - b.id);
+const taskById = (id) => state.tasks.find((t) => t.id === id);
+const noteById = (id) => state.notes.find((n) => n.id === id);
+// One record per event (the series), in the shape the event dialog and cards expect.
+function evById(id) {
+  const s = state.evAll.find((e) => e.id === id);
+  return s ? { ...s, allDay: s.start.length === 10, recurring: !!s.repeat, seriesStart: s.start, seriesEnd: s.end || null } : state.events.find((e) => e.id === id);
+}
+const container = (c) => (c[0] === "p" ? state.projects : state.portions).find((x) => x.id === Number(c.slice(2)));
+const containerKind = (c) => (c[0] === "p" ? "projects" : "portions");
+const projectRefs = (pid) => new Set([...(state.projects.find((p) => p.id === pid)?.links || []), ...portionsOf(pid).flatMap((s) => s.links)].filter((r) => !r.startsWith("portion:")));
+// Which project / portion holds this item.
+const containersOf = (ref) => [...state.projects.filter((p) => p.links.includes(ref)).map((p) => "p:" + p.id), ...state.portions.filter((s) => s.links.includes(ref)).map((s) => "s:" + s.id)];
+// A filter: returns a function that says whether an item ("task:12") is in the chosen project or portion.
+function memberOf(scope) {
+  if (!scope) return () => true;
+  if (scope === "none") { const any = new Set([...state.projects, ...state.portions].flatMap((x) => x.links)); return (r) => !any.has(r); }
+  const id = Number(scope.slice(2));
+  const set = scope[0] === "p" ? projectRefs(id) : new Set(state.portions.find((s) => s.id === id)?.links || []);
+  return (r) => set.has(r);
+}
+function scopeOptions() {
+  let h = `<option value="">All items</option><option value="none">Not in a project</option>`;
+  for (const p of [...state.projects].sort(byName))
+    h += `<optgroup label="${esc(p.name)}"><option value="p:${p.id}">Whole project</option>${portionsOf(p.id).map((s) => `<option value="s:${s.id}">${esc(s.name)}</option>`).join("")}</optgroup>`;
+  return h;
+}
+function renderScopes() {
+  const h = scopeOptions(), valid = new Set(["", "none", ...state.projects.map((p) => "p:" + p.id), ...state.portions.map((s) => "s:" + s.id)]);
+  for (const sel of document.querySelectorAll("select.scope")) {
+    const v = sel.dataset.view;
+    if (!valid.has(state.scope[v])) state.scope[v] = "";
+    sel.hidden = !state.projects.length;
+    if (sel._h !== h) { sel.innerHTML = h; sel._h = h; }
+    sel.value = state.scope[v];
+  }
+}
+document.addEventListener("change", (e) => { if (e.target.matches("select.scope")) { state.scope[e.target.dataset.view] = e.target.value; render(); } });
+
+// "Projects" checklist inside the task, event and note dialogs. Saving turns each change into an edit on that project or portion.
+function pickRender(box, ref, preset) {
+  const orig = new Set(ref ? containersOf(ref) : []), on = new Set(orig);
+  if (preset) on.add(preset);
+  box._orig = orig;
+  box.hidden = !state.projects.length;
+  box.querySelector(".picks").innerHTML = [...state.projects].sort(byName).map((p) =>
+    `<div class="pk"><label class="inline"><input type="checkbox" value="p:${p.id}"${on.has("p:" + p.id) ? " checked" : ""}> ${esc(p.name)}</label>` +
+    portionsOf(p.id).map((s) => `<label class="inline sub"><input type="checkbox" value="s:${s.id}"${on.has("s:" + s.id) ? " checked" : ""}> ${esc(s.name)}</label>`).join("") + "</div>").join("");
+}
+function pickSave(box, ref) {
+  const now = new Set([...box.querySelectorAll("input:checked")].map((i) => i.value)), was = box._orig || new Set();
+  for (const c of new Set([...now, ...was])) {
+    if (now.has(c) === was.has(c)) continue;
+    const t = container(c);
+    if (t) queueOp({ kind: containerKind(c), op: "update", ...tgt(t), data: now.has(c) ? { link_add: [ref] } : { link_remove: [ref] } });
+  }
+}
+
+function navProject(id) {
+  history.pushState(null, "", id > 0 ? "#project=" + id : location.pathname + location.search);
+  state.openProject = id || null;
+  if (id) state.view = "projects";
+  render();
+}
+function routeHash() {
+  const m = /^#project=(\d+)$/.exec(location.hash);
+  if (m) { state.view = "projects"; state.openProject = Number(m[1]); } else state.openProject = null;
+  if (state.today) render();
+}
+function projStats(p) {
+  let open = 0, ev = 0, nt = 0;
+  for (const r of projectRefs(p.id)) {
+    const [k, id] = [r.split(":")[0], Number(r.split(":")[1])];
+    if (k === "task") { const t = taskById(id); if (t && !t.done) open++; } else if (k === "event") { if (evById(id)) ev++; } else if (k === "note" && noteById(id)) nt++;
+  }
+  const n = portionsOf(p.id).length, pl = (x, w) => `${x} ${w}${x === 1 ? "" : "s"}`;
+  return [pl(n, "portion"), pl(open, "open task"), pl(ev, "event"), pl(nt, "note")];
+}
+function projectCardHTML(p) {
+  const d = p.description.replace(/\s+/g, " ").trim();
+  return `<article class="note proj" data-id="${p.id}"><div><div class="title">${esc(p.name)}</div>
+    <div class="meta">${projStats(p).map((x) => `<span>${x}</span>`).join("")}</div>${d ? `<div class="snippet">${esc(d.slice(0, 160))}${d.length > 160 ? "…" : ""}</div>` : ""}</div>
+    <button class="edit">Open</button></article>`;
+}
+function itemRow(ref, from) {
+  const [k, sid] = ref.split(":"), id = Number(sid);
+  const card = k === "task" ? (taskById(id) ? taskHTML(taskById(id)) : "") : k === "event" ? (evById(id) ? eventHTML(evById(id)) : "") : noteById(id) ? noteHTML(noteById(id)) : "";
+  return card && `<div class="pitem" data-ref="${ref}" data-from="${from}">${card}<button type="button" class="unlink" title="Take out of here" aria-label="Take out of here">×</button></div>`;
+}
+function portionHTML(s) {
+  const items = s.links.filter((r) => !r.startsWith("portion:")).map((r) => itemRow(r, "s:" + s.id)).join("");
+  const nm = (x) => esc(x.name) + (x.project_id !== s.project_id ? ` (${esc(state.projects.find((p) => p.id === x.project_id)?.name || "")})` : "");
+  const outs = s.links.filter((r) => r.startsWith("portion:")).map((r) => state.portions.find((x) => x.id === Number(r.slice(8)))).filter(Boolean);
+  const backs = state.portions.filter((x) => x.links.includes("portion:" + s.id));
+  const chips = outs.map((x) => `<span class="lchip"><button type="button" data-goto="${x.id}">→ ${nm(x)}</button><button type="button" class="lx" data-cut="portion:${x.id}" data-from="s:${s.id}" aria-label="Remove link">×</button></span>`)
+    .concat(backs.map((x) => `<span class="lchip back"><button type="button" data-goto="${x.id}">← ${nm(x)}</button></span>`)).join("");
+  return `<section class="portion" id="portion-${s.id}" data-id="${s.id}">
+    <div class="row"><h3>${esc(s.name)}</h3><span class="grow"></span><button type="button" data-act="plink">Link…</button><button type="button" data-act="pedit">Edit</button></div>
+    ${s.notes ? `<p class="pnotes">${esc(s.notes)}</p>` : ""}${chips ? `<div class="lchips">${chips}</div>` : ""}
+    ${items || (chips ? "" : `<p class="empty small">Nothing linked yet. Use Link… to add tasks, events, notes or other portions.</p>`)}</section>`;
+}
+function renderProjects() {
+  const p = state.openProject && state.projects.find((x) => x.id === state.openProject);
+  if (state.openProject && !p) { state.openProject = null; if (location.hash) history.replaceState(null, "", location.pathname + location.search); } // it was deleted
+  $("#projListWrap").hidden = !!p; $("#projDetail").hidden = !p;
+  if (!p) {
+    const q = $("#projSearch").value.toLowerCase();
+    const l = [...state.projects].filter((x) => !q || `${x.name} ${x.description}`.toLowerCase().includes(q)).sort(byName);
+    $("#projects").innerHTML = l.length ? l.map(projectCardHTML).join("") : `<p class="empty">${state.projects.length ? "No projects match." : "No projects yet. A project collects tasks, events and notes in one place."}</p>`;
+    return;
+  }
+  $("#projName").textContent = p.name;
+  $("#projDesc").textContent = p.description; $("#projDesc").hidden = !p.description;
+  const direct = p.links.map((r) => itemRow(r, "p:" + p.id)).join(""), ss = portionsOf(p.id);
+  $("#projBody").innerHTML = `<section class="group"><h2>In this project</h2>${direct || `<p class="empty small">No tasks, events or notes directly in the project.</p>`}</section>
+    <section class="group"><h2>Portions</h2>${ss.map(portionHTML).join("") || `<p class="empty small">No portions yet. Portions split a project into parts and can link to each other.</p>`}</section>`;
+}
+
+// ---------- project, portion and link dialogs ----------
+function openProjectDlg(p) {
+  state.editingProject = p;
+  $("#prHead").textContent = p ? "Edit project" : "New project";
+  $("#prName").value = p?.name || ""; $("#prDesc").value = p?.description || "";
+  $("#prDel").hidden = !p;
+  $("#prdlg").showModal();
+}
+function openPortionDlg(s) {
+  state.editingPortion = s;
+  $("#poHead").textContent = s ? "Edit portion" : "New portion";
+  $("#poName").value = s?.name || ""; $("#poNotes").value = s?.notes || "";
+  $("#poDel").hidden = !s;
+  $("#podlg").showModal();
+}
+function openLink(target) {
+  const c = container(target);
+  if (!c) return;
+  state.link = { target, orig: new Set(c.links), now: new Set(c.links) };
+  $("#lkHead").textContent = `Link to “${c.name}”`; $("#lkQ").value = "";
+  renderLink(); $("#lkdlg").showModal();
+}
+function renderLink() {
+  const { target, now } = state.link, q = $("#lkQ").value.toLowerCase(), isPortion = target[0] === "s", self = isPortion ? Number(target.slice(2)) : 0;
+  const row = (ref, text, sub) => `<label class="inline lkrow"><input type="checkbox" data-ref="${ref}"${now.has(ref) ? " checked" : ""}><span>${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ""}</span></label>`;
+  const sec = (title, rows) => rows.length ? `<h3>${title}</h3>${rows.slice(0, 150).join("")}${rows.length > 150 ? `<p class="hint">Showing 150 of ${rows.length}. Search to narrow it down.</p>` : ""}` : "";
+  const hit = (s) => !q || s.toLowerCase().includes(q);
+  const pname = (id) => state.projects.find((p) => p.id === id)?.name || "";
+  const rows = {
+    portion: isPortion ? [...state.portions].filter((s) => s.id !== self && hit(s.name + " " + pname(s.project_id))).sort((a, b) => pname(a.project_id).localeCompare(pname(b.project_id)) || a.id - b.id).map((s) => row("portion:" + s.id, s.name, pname(s.project_id))) : [],
+    task: [...state.tasks].filter((t) => hit(t.text + " " + t.notes)).sort((a, b) => Number(a.done) - Number(b.done) || byDue(a, b)).map((t) => row("task:" + t.id, t.text, t.done ? "Done" : t.due ? dueLabel(t) : "")),
+    event: [...state.evAll].filter((e) => hit(e.title + " " + e.location)).sort(byStart).map((e) => row("event:" + e.id, e.title, e.start.slice(0, 10) + (e.repeat ? ", repeats " + e.repeat : ""))),
+    note: [...state.notes].filter((n) => hit(n.title + " " + n.body)).sort((a, b) => b.updated.localeCompare(a.updated)).map((n) => row("note:" + n.id, n.title, "")),
+  };
+  $("#lkList").innerHTML = (sec("Portions", rows.portion) + sec("Tasks", rows.task) + sec("Events", rows.event) + sec("Notes", rows.note)) || `<p class="empty small">Nothing matches.</p>`;
 }
 
 // ---------- quick add ----------
@@ -350,7 +573,7 @@ function parseQuick(s) {
 }
 
 // ---------- task dialog ----------
-function openDialog(t) {
+function openDialog(t, preset) {
   state.editing = t;
   $("#dlgTitle").textContent = t ? "Edit task" : "New task";
   $("#fText").value = t ? t.text : $("#quickText").value;
@@ -361,6 +584,7 @@ function openDialog(t) {
   $("#fTags").value = t ? t.tags.join(", ") : "";
   $("#fNotes").value = t?.notes || "";
   $("#fDel").hidden = !t;
+  pickRender($("#fPick"), t ? "task:" + t.id : null, preset);
   $("#dlg").showModal();
 }
 
@@ -369,7 +593,7 @@ function syncEvent() {
   $("#eSTL").hidden = $("#eETL").hidden = $("#eAll").checked;
   $("#eUL").hidden = $("#eRep").value === "none";
 }
-function openEvent(e, day) {
+function openEvent(e, day, preset) {
   state.editingEvent = e;
   $("#eHead").textContent = e ? "Edit event" : "New event";
   const s = e ? e.seriesStart : day, en = e ? e.seriesEnd : null;
@@ -387,13 +611,15 @@ function openEvent(e, day) {
   $("#eHint").hidden = !e?.recurring;
   $("#eDel").hidden = !e;
   $("#eErr").textContent = "";
+  pickRender($("#ePick"), e ? "event:" + e.id : null, preset);
   syncEvent();
   $("#edlg").showModal();
 }
 
 // ---------- note dialog ----------
-const noteSnap = () => JSON.stringify([$("#nTitle").value, $("#nBody").value, $("#nTags").value, $("#nPin").checked]);
-function openNote(n) {
+const pickSnap = () => [...document.querySelectorAll("#nPick input:checked")].map((i) => i.value).join();
+const noteSnap = () => JSON.stringify([$("#nTitle").value, $("#nBody").value, $("#nTags").value, $("#nPin").checked, pickSnap()]);
+function openNote(n, preset) {
   state.editingNote = n;
   $("#nHead").textContent = n ? "Edit note" : "New note";
   $("#nTitle").value = n ? n.title : "";
@@ -402,6 +628,7 @@ function openNote(n) {
   $("#nPin").checked = !!n?.pinned;
   $("#nDel").hidden = !n;
   $("#nErr").textContent = "";
+  pickRender($("#nPick"), n ? "note:" + n.id : null, preset);
   state.noteSnap = noteSnap();
   $("#ndlg").showModal();
   if (!n) $("#nBody").focus();
@@ -459,11 +686,11 @@ function enterApp(me) {
 // Puts a profile on screen with a clean slate: its own data, its own unsent edits.
 function activateProfile(id) {
   state.profile = id; store.set(KEY_PROFILE, String(id));
-  Object.assign(state, { tasks: [], events: [], notes: [], today: "", now: "", month: "", sel: "", win: null, map: {}, tmpReal: {}, sent: new Set(),
-    tag: null, q: "", nq: "", ntag: null, base: { tasks: [], notes: [], events: [] } });
+  Object.assign(state, { tasks: [], events: [], notes: [], projects: [], portions: [], evAll: [], today: "", now: "", month: "", sel: "", win: null, map: {}, tmpReal: {}, sent: new Set(),
+    tag: null, q: "", nq: "", ntag: null, scope: { tasks: "", cal: "", notes: "" }, base: { tasks: [], notes: [], events: [], projects: [], portions: [] } });
   state.queue = readQueue(qkey());
   state.tmp = Math.min(0, ...state.queue.map((o) => o.tmp || 0));
-  for (const x of ["#list", "#cal", "#dayEvents", "#dayTasks", "#notes", "#date"]) $(x).textContent = "";
+  for (const x of ["#list", "#cal", "#dayEvents", "#dayTasks", "#notes", "#projects", "#projBody", "#date"]) $(x).textContent = "";
   $("#summary").textContent = "Loading…"; $("#search").value = ""; $("#noteSearch").value = "";
 }
 function renderProfiles() {
@@ -478,7 +705,9 @@ async function switchProfile(id) {
     await sync(); // send this profile's pending edits first
     if (state.queue.length) { toast("Couldn't save your changes, so the profile wasn't switched."); return renderProfiles(); }
   }
-  activateProfile(id); renderProfiles(); await load();
+  activateProfile(id); renderProfiles();
+  if (state.openProject) { state.openProject = null; history.replaceState(null, "", location.pathname + location.search); } // project ids belong to one profile
+  await load();
 }
 async function refreshProfiles() {
   const r = await api("/auth/profiles");
@@ -618,7 +847,12 @@ $("#keyList").onclick = async (e) => {
   try { await api("/auth/keys/" + e.target.closest(".item").dataset.id, { method: "DELETE" }); await renderKeys(); toast("Key revoked"); } catch (ex) { acFail(ex); }
 };
 $("#refresh").onclick = load;
-$("#tabs").onclick = (e) => { const v = e.target.dataset.view; if (v) { state.view = v; render(); } };
+$("#tabs").onclick = (e) => {
+  const v = e.target.dataset.view;
+  if (!v) return;
+  if (state.openProject) { state.openProject = null; history.replaceState(null, "", location.pathname + location.search); } // a tab click always lands on that tab's list
+  state.view = v; render();
+};
 $("#quick").addEventListener("submit", (e) => {
   e.preventDefault();
   const o = parseQuick($("#quickText").value);
@@ -655,9 +889,10 @@ $("#edit").addEventListener("submit", () => {
   const d = $("#fDate").value, tm = $("#fTime").value;
   const body = { text: $("#fText").value, due: d ? (tm ? `${d} ${tm}` : d) : "", priority: $("#fPri").value, repeat: $("#fRep").value,
     tags: splitTags($("#fTags").value), notes: $("#fNotes").value };
-  const t = state.editing;
+  const t = state.editing, op = t ? { kind: "tasks", op: "update", ...tgt(t), data: body } : { kind: "tasks", op: "create", data: body };
   if (!t) $("#quickText").value = "";
-  queueOp(t ? { kind: "tasks", op: "update", ...tgt(t), data: body } : { kind: "tasks", op: "create", data: body });
+  queueOp(op);
+  pickSave($("#fPick"), "task:" + (t ? t.id : op.tmp));
   toast(t ? "Task saved" : "Task added");
 });
 
@@ -695,7 +930,9 @@ $("#eForm").addEventListener("submit", (ev) => {
   if (end && end < start) { $("#eErr").textContent = "The end can't be before the start."; return; }
   const body = { title: $("#eTitle").value, start, end, location: $("#eLoc").value, repeat: rep, until: rep === "none" ? "" : $("#eUntil").value,
     tags: splitTags($("#eTags").value), notes: $("#eNotes").value };
-  queueOp(e ? { kind: "events", op: "update", ...tgt(e), data: body } : { kind: "events", op: "create", data: body });
+  const op = e ? { kind: "events", op: "update", ...tgt(e), data: body } : { kind: "events", op: "create", data: body };
+  queueOp(op);
+  pickSave($("#ePick"), "event:" + (e ? e.id : op.tmp));
   $("#edlg").close(); toast(e ? "Event saved" : "Event added");
   goMonth(monthStart(sd), sd); // jump to where the event landed
 });
@@ -724,9 +961,99 @@ $("#nForm").addEventListener("submit", (ev) => {
   if (!body.title.trim() && !body.body.trim()) { $("#nErr").textContent = "Write something first."; return; }
   // The stale-save guard only applies to a note the server already has, and not while a sync is mid-flight.
   if (n && n.id > 0 && !state.syncing) body.if_updated = n.updated;
-  queueOp(n ? { kind: "notes", op: "update", ...tgt(n), data: body } : { kind: "notes", op: "create", data: body });
+  const op = n ? { kind: "notes", op: "update", ...tgt(n), data: body } : { kind: "notes", op: "create", data: body };
+  queueOp(op);
+  pickSave($("#nPick"), "note:" + (n ? n.id : op.tmp));
   $("#ndlg").close(); toast(n ? "Note saved" : "Note added");
 });
+
+// ---------- projects: events ----------
+$("#projSearch").oninput = () => renderProjects();
+$("#newProject").onclick = () => openProjectDlg(null);
+$("#projects").onclick = (e) => { const c = e.target.closest(".proj"); if (c) navProject(Number(c.dataset.id)); };
+$("#projBack").onclick = () => navProject(null);
+$("#projEdit").onclick = () => openProjectDlg(state.projects.find((p) => p.id === state.openProject));
+$("#pNewPortion").onclick = () => openPortionDlg(null);
+$("#pLink").onclick = () => openLink("p:" + state.openProject);
+$("#pNewNote").onclick = () => openNote(null, "p:" + state.openProject);
+$("#pNewEvent").onclick = () => openEvent(null, state.sel || state.today, "p:" + state.openProject);
+$("#pQuick").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const o = parseQuick($("#pQuickText").value);
+  if (!o.text) return toast("Type what the task is first.");
+  $("#pQuickText").value = "";
+  const op = { kind: "tasks", op: "create", data: o };
+  queueOp(op);
+  queueOp({ kind: "projects", op: "update", ...tgt(state.projects.find((p) => p.id === state.openProject)), data: { link_add: ["task:" + op.tmp] } });
+  toast("Task added to the project");
+});
+$("#projBody").onclick = (e) => {
+  const cut = e.target.closest(".unlink, .lx");
+  if (cut) {
+    const row = cut.closest(".pitem") || cut, ref = cut.dataset.cut || row.dataset.ref, from = row.dataset.from, c = container(from);
+    if (c) { queueOp({ kind: containerKind(from), op: "update", ...tgt(c), data: { link_remove: [ref] } }); toast("Taken out. The item itself is kept."); }
+    return;
+  }
+  const go = e.target.closest("[data-goto]");
+  if (go) {
+    const s = state.portions.find((x) => x.id === Number(go.dataset.goto));
+    if (!s) return;
+    if (s.project_id !== state.openProject) navProject(s.project_id);
+    const el = document.getElementById("portion-" + s.id);
+    if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1200); }
+    return;
+  }
+  const act = e.target.closest("[data-act]");
+  if (act) {
+    const s = state.portions.find((x) => x.id === Number(act.closest(".portion").dataset.id));
+    if (act.dataset.act === "plink") openLink("s:" + s.id); else openPortionDlg(s);
+    return;
+  }
+  const card = e.target.closest(".task, .note");
+  if (!card) return;
+  if (card.classList.contains("event")) { if (e.target.closest(".edit")) openEvent(evById(Number(card.dataset.id))); }
+  else if (card.classList.contains("note")) openNote(noteById(Number(card.dataset.id)));
+  else taskClick(e);
+};
+$("#prCancel").onclick = () => $("#prdlg").close();
+$("#prForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const p = state.editingProject, data = { name: $("#prName").value.trim(), description: $("#prDesc").value };
+  if (!data.name) return;
+  if (p) { queueOp({ kind: "projects", op: "update", ...tgt(p), data }); toast("Project saved"); $("#prdlg").close(); return; }
+  const op = { kind: "projects", op: "create", data };
+  queueOp(op); $("#prdlg").close(); navProject(op.tmp); toast("Project created");
+});
+$("#prDel").onclick = () => {
+  const p = state.editingProject;
+  if (!confirm("Delete this project and its portions? The tasks, events and notes in it are kept.")) return;
+  queueOp({ kind: "projects", op: "delete", ...tgt(p) });
+  $("#prdlg").close(); navProject(null); toast("Project deleted");
+};
+$("#poCancel").onclick = () => $("#podlg").close();
+$("#poForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const s = state.editingPortion, data = { name: $("#poName").value.trim(), notes: $("#poNotes").value };
+  if (!data.name) return;
+  queueOp(s ? { kind: "portions", op: "update", ...tgt(s), data } : { kind: "portions", op: "create", data: { ...data, project_id: state.openProject } });
+  $("#podlg").close(); toast(s ? "Portion saved" : "Portion added");
+});
+$("#poDel").onclick = () => {
+  if (!confirm("Delete this portion? What it links to is kept.")) return;
+  queueOp({ kind: "portions", op: "delete", ...tgt(state.editingPortion) });
+  $("#podlg").close(); toast("Portion deleted");
+};
+$("#lkQ").oninput = renderLink;
+$("#lkList").onchange = (e) => { const r = e.target.dataset.ref; if (r) e.target.checked ? state.link.now.add(r) : state.link.now.delete(r); };
+$("#lkCancel").onclick = () => $("#lkdlg").close();
+$("#lkForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const { target, orig, now } = state.link, c = container(target);
+  const link_add = [...now].filter((r) => !orig.has(r)), link_remove = [...orig].filter((r) => !now.has(r));
+  if (c && (link_add.length || link_remove.length)) queueOp({ kind: containerKind(target), op: "update", ...tgt(c), data: { link_add, link_remove } });
+  $("#lkdlg").close();
+});
+addEventListener("popstate", routeHash);
 
 // No polling: data is fetched on open and on Refresh. Pending edits are sent when the tab is hidden or closed.
 document.addEventListener("visibilitychange", () => { if (document.hidden) flushOnExit(); });
@@ -735,5 +1062,6 @@ addEventListener("pagehide", flushOnExit);
 // ---------- start ----------
 // Saved login? Open it. Saved OLD key (this browser used the app before accounts)? resume() spots it and goes to account setup.
 $("#url").value = store.get(KEY_URL) || DEFAULT_URL;
+{ const m = /^#project=(\d+)$/.exec(location.hash); if (m) { state.view = "projects"; state.openProject = Number(m[1]); } } // a link straight into a project
 const saved = store.get(KEY_SESSION) || store.get(KEY_KEY);
 saved ? resume(saved) : signOut();
