@@ -1,5 +1,6 @@
 const DEFAULT_URL = "https://task-mcp.oneshatteredguy.workers.dev";
-const KEY_URL = "tasks.url", KEY_KEY = "tasks.key";
+const KEY_URL = "tasks.url", KEY_SESSION = "tasks.session", KEY_PROFILE = "tasks.profile";
+const KEY_KEY = "tasks.key"; // the pre-account API key. Only ever read to detect an old install and move it to an account.
 const $ = (s) => document.querySelector(s);
 const state = {
   tasks: [], events: [], notes: [], today: "", now: "",
@@ -8,14 +9,16 @@ const state = {
   nq: "", ntag: null, editingNote: null, noteSnap: "",
   queue: [], sent: new Set(), syncing: false, again: false, seq: 0, tmp: 0, map: {}, tmpReal: {}, win: null,
   base: { tasks: [], notes: [], events: [] }, // the server's copy as of the last sync
+  account: null, profiles: [], profile: null, legacyKey: "", // who is signed in, and which profile is on screen
 };
 
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
 };
-state.queue = (() => { try { return JSON.parse(store.get("tasks.queue") || "[]"); } catch { return []; } })();
-state.tmp = Math.min(0, ...state.queue.map((o) => o.tmp || 0));
+// Unsent edits are kept per profile, so switching profiles can never send one profile's edits to another.
+const qkey = (id = state.profile) => "tasks.queue." + id;
+const readQueue = (key) => { try { return JSON.parse(store.get(key) || "[]"); } catch { return []; } };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const shift = (d, n) => { const x = new Date(d + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const monthStart = (d) => d.slice(0, 7) + "-01";
@@ -33,24 +36,36 @@ function toast(msg) {
 }
 
 // ---------- API ----------
-async function api(path, opts = {}) {
-  const base = (store.get(KEY_URL) || DEFAULT_URL).replace(/\/+$/, "");
+const baseUrl = () => (store.get(KEY_URL) || DEFAULT_URL).replace(/\/+$/, "");
+const authHeaders = (token = store.get(KEY_SESSION)) => ({
+  Authorization: "Bearer " + token, "Content-Type": "application/json", ...(state.profile ? { "X-Profile": String(state.profile) } : {}),
+});
+// One request. `token` overrides the saved session (old key, sign-up key); `anon` sends no credentials (sign in).
+async function request(path, { method = "GET", body, token, anon } = {}) {
   let res;
   try {
-    res = await fetch(base + path, { ...opts, headers: { Authorization: "Bearer " + store.get(KEY_KEY), "Content-Type": "application/json" } });
+    res = await fetch(baseUrl() + path, { method, headers: anon ? { "Content-Type": "application/json" } : authHeaders(token), body: body === undefined ? undefined : JSON.stringify(body) });
   } catch {
     throw new Error("Can't reach the server. Check your connection and the Worker URL.");
   }
-  if (res.status === 401) { signOut("That key was rejected. Sign in again."); throw new Error("unauthorized"); }
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || res.statusText);
-  return body;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status, code: data.code });
+  return data;
+}
+// A request made as the signed-in user. A rejected session sends you back to sign-in.
+async function api(path, opts = {}) {
+  try { return await request(path, opts); }
+  catch (e) {
+    if (e.status === 401) { signOut("Your session ended. Sign in again."); throw new Error("unauthorized"); }
+    if (e.code === "bad_profile") { store.set(KEY_PROFILE, null); location.reload(); } // that profile was deleted somewhere else
+    throw e;
+  }
 }
 // ---------- local-first sync ----------
 // Edits apply on screen at once and wait in a queue (saved in this browser). The queue goes to the server in ONE
 // request when you press Refresh, when the tab is hidden or closed, or on your next visit. That same request
 // returns fresh data. Every op has a unique id, so a resend after a cut-off request is harmless.
-const saveQueue = () => store.set("tasks.queue", state.queue.length ? JSON.stringify(state.queue) : null);
+const saveQueue = () => state.profile && store.set(qkey(), state.queue.length ? JSON.stringify(state.queue) : null);
 const localToday = () => new Date().toLocaleDateString("en-CA");
 const lower = (a) => [...new Set([].concat(a || []).map((t) => String(t).trim().toLowerCase().replace(/^#/, "")).filter(Boolean))];
 const autoTitle = (b) => (b.split("\n").find((l) => l.trim()) || "").trim().slice(0, 60) || "Untitled";
@@ -143,7 +158,7 @@ async function sync() {
       state.again = false;
       const batch = state.queue.slice(0, 200), center = state.month || monthStart(localToday());
       state.sent = new Set(batch.map((o) => o.opId));
-      const r = await api("/api/sync", { method: "POST", body: JSON.stringify({ ops: batch, from: shift(center, -92), to: shift(center, 400) }) });
+      const r = await api("/api/sync", { method: "POST", body: { ops: batch, from: shift(center, -92), to: shift(center, 400) } });
       state.queue = state.queue.filter((o) => !state.sent.has(o.opId));
       for (const o of batch) if (o.op === "create" && r.created[o.opId]) state.tmpReal[o.tmp] = r.created[o.opId];
       Object.assign(state, { tasks: r.tasks, notes: r.notes, events: r.events, today: r.today, now: r.now, win: [r.from, r.to], map: { ...state.map, ...r.created } });
@@ -166,13 +181,12 @@ const load = () => sync();
 // Best-effort send when the tab is hidden or closed. The queue is kept until a normal sync confirms it,
 // so if this request is cut off the edits are simply sent again (the server skips what it already applied).
 function flushOnExit() {
-  if (!state.queue.length || state.syncing || $("#app").hidden || !state.month) return;
+  if (!state.queue.length || state.syncing || $("#app").hidden || !state.month || !state.profile) return;
   const body = JSON.stringify({ ops: state.queue.slice(0, 200), from: shift(state.month, -92), to: shift(state.month, 400) });
   if (body.length > 60000) return; // too big for a background request: stays queued for next visit
   for (const o of state.queue) o.flushed = true;
   saveQueue();
-  fetch((store.get(KEY_URL) || DEFAULT_URL).replace(/\/+$/, "") + "/api/sync", { method: "POST", keepalive: true, body,
-    headers: { Authorization: "Bearer " + store.get(KEY_KEY), "Content-Type": "application/json" } }).catch(() => {});
+  fetch(baseUrl() + "/api/sync", { method: "POST", keepalive: true, body, headers: authHeaders() }).catch(() => {});
 }
 
 // ---------- tasks ----------
@@ -296,6 +310,7 @@ function renderNotes() {
 
 // ---------- shared render ----------
 function render() {
+  if (!state.today) return; // nothing loaded yet for this profile
   $("#date").textContent = longDay(state.today);
   $("#refresh").textContent = state.queue.length ? `Refresh (${state.queue.length})` : "Refresh";
   $("#refresh").classList.toggle("dirty", state.queue.length > 0);
@@ -392,31 +407,215 @@ function openNote(n) {
   if (!n) $("#nBody").focus();
 }
 
-// ---------- auth ----------
-function showApp() { $("#login").hidden = true; $("#app").hidden = false; load(); }
+// ---------- accounts, profiles and sign-in ----------
+const show = (id) => { for (const x of ["#login", "#setup", "#app"]) $(x).hidden = x !== id; };
+const label = (id) => state.profiles.find((p) => p.id === id)?.label ?? "";
+const tz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return undefined; } };
+const when = (iso) => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+
+function setMode(mode) {
+  document.querySelectorAll("#loginTabs button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
+  for (const f of ["loginForm", "createForm", "legacyForm"]) $("#" + f).hidden = $("#" + f).dataset.mode !== mode;
+  $("#loginErr").textContent = "";
+}
 function signOut(msg) {
-  store.set(KEY_KEY, null);
-  state.month = "";
-  $("#app").hidden = true; $("#login").hidden = false;
-  $("#url").value = store.get(KEY_URL) || DEFAULT_URL;
-  $("#key").value = ""; $("#loginErr").textContent = msg || "";
+  store.set(KEY_SESSION, null); store.set(KEY_KEY, null);
+  Object.assign(state, { month: "", profile: null, account: null, profiles: [], legacyKey: "", today: "" });
+  for (const d of ["#acdlg", "#pdlg"]) if ($(d).open) $(d).close();
+  for (const f of document.querySelectorAll("#login input:not(#url), #setup input[type=password]")) f.value = "";
+  delete $("#sHandle").dataset.touched;
+  show("#login"); setMode("signin");
+  $("#url").value = store.get(KEY_URL) || DEFAULT_URL; $("#loginErr").textContent = msg || "";
+}
+// Looks at a token and decides where it goes. An old API key (no account yet) is sent straight to account setup.
+// An old login token is just a session, so it is adopted as one and the user carries on without noticing.
+async function resume(token, { typed } = {}) {
+  try {
+    const me = await request("/auth/me", { token });
+    if (me.legacy) { store.set(KEY_KEY, token); return showSetup(token, me); }
+    store.set(KEY_SESSION, token); store.set(KEY_KEY, null);
+    enterApp(me);
+  } catch (e) {
+    if (e.status === 401 || e.status === 403) {
+      store.set(KEY_SESSION, null); store.set(KEY_KEY, null);
+      signOut(typed ? "That key wasn't recognised." : "Your saved sign-in is no longer valid. Sign in with your username and password.");
+    } else { show("#login"); $("#loginErr").textContent = e.message; } // offline: keep what's saved and let them retry
+  }
+}
+function showSetup(key, me) {
+  state.legacyKey = key;
+  const c = me.counts || {}, n = (k, w) => `${c[k] || 0} ${w}${c[k] === 1 ? "" : "s"}`;
+  $("#setupFound").textContent = `We found your data under your old API key: ${n("tasks", "task")}, ${n("events", "event")} and ${n("notes", "note")}. Choose a username and password and all of it moves into your new account as your first profile.`;
+  $("#setupErr").textContent = "";
+  show("#setup"); $("#sUser").focus();
+}
+// Signed in. `me` has { account, profiles }. Opens the profile you used last, or the first one.
+function enterApp(me) {
+  Object.assign(state, { account: me.account, profiles: me.profiles, legacyKey: "" });
+  const want = Number(store.get(KEY_PROFILE));
+  activateProfile(state.profiles.some((p) => p.id === want) ? want : state.profiles[0].id);
+  show("#app"); renderProfiles(); load();
+}
+// Puts a profile on screen with a clean slate: its own data, its own unsent edits.
+function activateProfile(id) {
+  state.profile = id; store.set(KEY_PROFILE, String(id));
+  Object.assign(state, { tasks: [], events: [], notes: [], today: "", now: "", month: "", sel: "", win: null, map: {}, tmpReal: {}, sent: new Set(),
+    tag: null, q: "", nq: "", ntag: null, base: { tasks: [], notes: [], events: [] } });
+  state.queue = readQueue(qkey());
+  state.tmp = Math.min(0, ...state.queue.map((o) => o.tmp || 0));
+  for (const x of ["#list", "#cal", "#dayEvents", "#dayTasks", "#notes", "#date"]) $(x).textContent = "";
+  $("#summary").textContent = "Loading…"; $("#search").value = ""; $("#noteSearch").value = "";
+}
+function renderProfiles() {
+  const sel = $("#profileSel");
+  sel.innerHTML = state.profiles.map((p) => `<option value="${p.id}">${esc(p.label)}</option>`).join("");
+  sel.value = String(state.profile);
+}
+async function switchProfile(id) {
+  if (id === state.profile) return;
+  if (state.syncing) { toast("Still saving. Try again in a moment."); return renderProfiles(); }
+  if (state.queue.length) {
+    await sync(); // send this profile's pending edits first
+    if (state.queue.length) { toast("Couldn't save your changes, so the profile wasn't switched."); return renderProfiles(); }
+  }
+  activateProfile(id); renderProfiles(); await load();
+}
+async function refreshProfiles() {
+  const r = await api("/auth/profiles");
+  state.profiles = r.profiles; renderProfiles(); renderAccount();
 }
 
+// ---------- account dialog ----------
+function renderAccount() {
+  $("#acWho").textContent = state.account ? `Signed in as ${state.account.username}` : "";
+  $("#profList").innerHTML = state.profiles.map((p) => `<div class="item" data-id="${p.id}">
+    <div class="info"><strong>${esc(p.label)}</strong>${p.id === state.profile ? '<span class="pill">Open now</span>' : ""}<div class="sub">@${esc(p.handle)} · ${esc(p.timezone)}</div></div>
+    ${p.id === state.profile ? "" : '<button data-act="switch">Switch</button>'}<button data-act="rename">Rename</button>${state.profiles.length > 1 ? '<button data-act="delete" class="danger">Delete</button>' : ""}</div>`).join("");
+  const was = $("#kProf").value;
+  $("#kProf").innerHTML = state.profiles.map((p) => `<option value="${p.id}">${esc(p.label)} (@${esc(p.handle)})</option>`).join("");
+  $("#kProf").value = state.profiles.some((p) => String(p.id) === was) ? was : String(state.profile);
+}
+async function renderKeys() {
+  const { keys } = await api("/auth/keys");
+  $("#keyList").innerHTML = keys.length ? keys.map((k) => {
+    const life = k.expired ? '<span class="pill warn">Expired</span>' : "", ends = k.expires ? (k.expired ? `Expired ${when(k.expires)}` : `Expires ${when(k.expires)}`) : "Never expires";
+    return `<div class="item" data-id="${k.id}"><div class="info"><strong>${esc(k.label || "Connector")}</strong>${life}
+      <div class="sub">Opens @${esc(k.handle)} · ends in ${esc(k.hint)} · ${ends} · ${k.last_used ? "last used " + when(k.last_used) : "never used"}</div></div>
+      <button data-act="revoke" class="danger">Revoke</button></div>`;
+  }).join("") : '<p class="hint">No connector keys yet, so no connector can reach your data.</p>';
+}
+async function openAccount() {
+  $("#acErr").textContent = ""; $("#keyOut").hidden = true; $("#kOut").value = "";
+  $("#kProf").value = String(state.profile);
+  renderAccount(); $("#acdlg").showModal();
+  try { await refreshProfiles(); await renderKeys(); } catch (e) { if (e.message !== "unauthorized") $("#acErr").textContent = e.message; }
+}
+const acFail = (e) => { if (e.message !== "unauthorized") $("#acErr").textContent = e.message; };
+
 // ---------- events: shell + tasks ----------
+$("#loginTabs").onclick = (e) => { if (e.target.dataset.mode) setMode(e.target.dataset.mode); };
+const needUrl = () => {
+  const u = $("#url").value.trim();
+  if (!/^https?:\/\//.test(u)) { $("#loginErr").textContent = "Enter the Worker URL first."; return false; }
+  store.set(KEY_URL, u); $("#loginErr").textContent = ""; return true;
+};
+function finishLogin(r) { store.set(KEY_SESSION, r.token); store.set(KEY_KEY, null); enterApp(r); }
+const loginErr = (e) => { $("#loginErr").textContent = e.message; };
 $("#loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  store.set(KEY_URL, $("#url").value.trim()); store.set(KEY_KEY, $("#key").value.trim());
-  $("#loginErr").textContent = "";
-  try { await api("/api/tasks"); showApp(); }
-  catch (err) { if (err.message !== "unauthorized") $("#loginErr").textContent = err.message; }
+  if (!needUrl()) return;
+  try { finishLogin(await request("/auth/login", { method: "POST", anon: true, body: { username: $("#lUser").value, password: $("#lPw").value, label: "web app" } })); } catch (err) { loginErr(err); }
 });
+$("#createForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!needUrl()) return;
+  try { finishLogin(await request("/auth/register", { method: "POST", token: $("#cKey").value.trim(), body: { username: $("#cUser").value, password: $("#cPw").value } })); } catch (err) { loginErr(err); }
+});
+$("#legacyForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (needUrl()) resume($("#oKey").value.trim(), { typed: true });
+});
+// Account setup for an old API key: the account is created and the old data becomes its first profile.
+$("#sUser").addEventListener("input", () => { if (!$("#sHandle").dataset.touched) $("#sHandle").value = $("#sUser").value.toLowerCase(); });
+$("#sHandle").addEventListener("input", (e) => { e.target.dataset.touched = "1"; });
+$("#setupCancel").onclick = () => signOut();
+$("#setupForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = $("#setupErr"), pw = $("#sPw").value;
+  err.textContent = "";
+  if (pw !== $("#sPw2").value) { err.textContent = "The two passwords don't match."; return; }
+  try {
+    const r = await request("/auth/claim", { method: "POST", token: state.legacyKey, body: {
+      username: $("#sUser").value.trim().toLowerCase(), password: pw, profile_name: $("#sLabel").value, handle: $("#sHandle").value.trim().toLowerCase(), keep_old_key: $("#sKeep").checked } });
+    // Edits this browser hadn't sent yet belonged to the old key's data, which is now the first profile.
+    const pid = r.profiles[0].id, pending = store.get("tasks.queue");
+    if (pending) { store.set(qkey(pid), pending); store.set("tasks.queue", null); }
+    store.set(KEY_PROFILE, String(pid));
+    finishLogin(r);
+    toast(r.keptOldKey ? "Account created. Your old key still works for connectors." : "Account created. Your data is now your first profile.");
+  } catch (ex) { err.textContent = ex.message; }
+});
+$("#profileSel").onchange = (e) => switchProfile(Number(e.target.value));
+$("#account").onclick = openAccount;
+$("#acClose").onclick = () => $("#acdlg").close();
+$("#acdlg").addEventListener("close", () => { $("#keyOut").hidden = true; $("#kOut").value = ""; }); // a key is only ever shown once
 $("#logout").onclick = async () => {
   if (state.queue.length) {
     await sync();
     if (state.queue.length && !confirm("Some changes couldn't be saved. Sign out and discard them?")) return;
     state.queue = []; saveQueue();
   }
+  await request("/auth/logout", { method: "POST" }).catch(() => {}); // end the session on the server too
   signOut();
+};
+$("#profForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("#acErr").textContent = "";
+  try {
+    const r = await api("/auth/profiles", { method: "POST", body: { label: $("#pLabel").value, handle: $("#pHandle").value.trim().toLowerCase(), timezone: tz() } });
+    $("#profForm").reset(); await refreshProfiles();
+    toast(`Added ${r.profile.label}. Switch to it from the menu at the top.`);
+  } catch (ex) { acFail(ex); }
+});
+$("#profList").onclick = async (e) => {
+  const act = e.target.dataset.act, id = Number(e.target.closest(".item")?.dataset.id);
+  if (!act) return;
+  $("#acErr").textContent = "";
+  if (act === "switch") { $("#acdlg").close(); switchProfile(id); }
+  else if (act === "rename") {
+    const name = prompt("Profile name", label(id));
+    if (name === null || !name.trim()) return;
+    try { await api("/auth/profiles/" + id, { method: "PATCH", body: { label: name } }); await refreshProfiles(); } catch (ex) { acFail(ex); }
+  } else if (act === "delete") {
+    state.deleting = id; $("#pHead").textContent = `Delete "${label(id)}"?`; $("#pPw").value = ""; $("#pErr").textContent = ""; $("#pdlg").showModal();
+  }
+};
+$("#pCancel").onclick = () => $("#pdlg").close();
+$("#pForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = state.deleting;
+  try {
+    await api("/auth/profiles/" + id, { method: "DELETE", body: { password: $("#pPw").value } });
+    $("#pdlg").close(); store.set(qkey(id), null);
+    await refreshProfiles();
+    if (id === state.profile) { activateProfile(state.profiles[0].id); renderProfiles(); renderAccount(); load(); }
+    toast("Profile deleted");
+  } catch (ex) { if (ex.message !== "unauthorized") $("#pErr").textContent = ex.message; }
+});
+$("#keyForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("#acErr").textContent = "";
+  try {
+    const r = await api("/auth/keys", { method: "POST", body: { label: $("#kLabel").value, profile: Number($("#kProf").value), expires_days: Number($("#kDays").value) } });
+    $("#kOut").value = r.key; $("#kUrl").textContent = baseUrl() + "/mcp"; $("#keyOut").hidden = false; $("#kOut").select();
+    $("#kLabel").value = ""; await renderKeys();
+  } catch (ex) { acFail(ex); }
+});
+$("#kCopy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("#kOut").value); toast("Key copied"); } catch { $("#kOut").select(); toast("Press Ctrl/Cmd+C to copy"); }
+};
+$("#keyList").onclick = async (e) => {
+  if (e.target.dataset.act !== "revoke") return;
+  if (!confirm("Revoke this key? Anything using it stops working immediately.")) return;
+  try { await api("/auth/keys/" + e.target.closest(".item").dataset.id, { method: "DELETE" }); await renderKeys(); toast("Key revoked"); } catch (ex) { acFail(ex); }
 };
 $("#refresh").onclick = load;
 $("#tabs").onclick = (e) => { const v = e.target.dataset.view; if (v) { state.view = v; render(); } };
@@ -534,4 +733,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) flush
 addEventListener("pagehide", flushOnExit);
 
 // ---------- start ----------
-store.get(KEY_KEY) ? showApp() : signOut();
+// Saved login? Open it. Saved OLD key (this browser used the app before accounts)? resume() spots it and goes to account setup.
+$("#url").value = store.get(KEY_URL) || DEFAULT_URL;
+const saved = store.get(KEY_SESSION) || store.get(KEY_KEY);
+saved ? resume(saved) : signOut();
