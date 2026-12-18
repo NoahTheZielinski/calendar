@@ -77,6 +77,10 @@ const tgt = (item) => item.id > 0 ? { id: item.id } : state.tmpReal[item.id] ? {
 
 function applyLocal(op) {
   applyBasics(op);
+  if (op.op !== "delete" && op.data && "visibility" in op.data && ["tasks", "events", "notes"].includes(op.kind)) { // who can see the item
+    const id = op.op === "create" ? op.tmp : idOf(op);
+    for (const l of op.kind === "events" ? [state.events, state.evAll] : [state[op.kind]]) for (const x of l) if (x.id === id) x.visibility = op.data.visibility || "private";
+  }
   if (op.op !== "delete" && op.data && "style" in op.data) { // an item's own look (colors, border, picture pointer...)
     const id = op.op === "create" ? op.tmp : idOf(op);
     for (const l of op.kind === "events" ? [state.events, state.evAll] : [state[op.kind]]) for (const x of l) if (x.id === id) x.style = op.data.style || undefined;
@@ -175,7 +179,7 @@ function wire(o) {
   return { ...o, data: n };
 }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const norm = (k, v) => k === "tags" ? lower(v) : ["due", "end", "repeat", "until"].includes(k) ? (v === "" || v === "none" || v == null ? null : v) : v;
+const norm = (k, v) => k === "tags" ? lower(v) : k === "visibility" ? (v || "private") : ["due", "end", "repeat", "until"].includes(k) ? (v === "" || v === "none" || v == null ? null : v) : v;
 // True when an edit puts the item back exactly as the server has it, so there is nothing left to send.
 function isNoop(op) {
   const item = state.base[op.kind].find((x) => x.id === op.id);
@@ -244,7 +248,7 @@ async function sync() {
   } catch (e) { if (e.message !== "unauthorized") toast(e.message); }
   finally { state.syncing = false; state.sent = new Set(); $("#refresh").disabled = false; }
 }
-const load = () => sync();
+const load = () => { refreshFriends(); return sync(); };
 // Best-effort send when the tab is hidden or closed. The queue is kept until a normal sync confirms it,
 // so if this request is cut off the edits are simply sent again (the server skips what it already applied).
 function flushOnExit() {
@@ -277,7 +281,7 @@ const ico = (kind, s) => { const i = Theme.icon(kind, s); return i ? `<span clas
 function taskHTML(t) {
   const b = bucket(t);
   const due = t.due ? `<span class="${b === "overdue" ? "late" : b === "today" ? "soon" : ""}">${esc(dueLabel(t))}</span>` : "";
-  const bits = [due, t.repeat ? `<span>Repeats ${t.repeat}</span>` : "", t.priority === "low" ? "<span>Low priority</span>" : "",
+  const bits = [due, t.repeat ? `<span>Repeats ${t.repeat}</span>` : "", t.priority === "low" ? "<span>Low priority</span>" : "", visBadge(t),
     ...t.tags.map((x) => `<span>#${esc(x)}</span>`)].filter(Boolean).join("");
   return `<article class="task ${b} p-${t.priority}${t.done ? " done" : ""}" data-id="${t.id}"${Theme.sx("task", t.style)}>
     <button class="check" aria-label="${t.done ? "Mark not done" : "Mark done"}">${t.done ? "✓" : ""}</button>
@@ -326,7 +330,7 @@ function evTime(e) {
   return sd === ed ? `${e.start.slice(11)}–${e.end.slice(11)}` : `${e.start} to ${e.end}`;
 }
 function eventHTML(e) {
-  const bits = [`<span>${esc(evTime(e))}</span>`, e.location ? `<span>${esc(e.location)}</span>` : "", e.recurring ? `<span>Repeats ${e.repeat}</span>` : "",
+  const bits = [`<span>${esc(evTime(e))}</span>`, e.location ? `<span>${esc(e.location)}</span>` : "", e.recurring ? `<span>Repeats ${e.repeat}</span>` : "", visBadge(e),
     ...e.tags.map((x) => `<span>#${esc(x)}</span>`)].filter(Boolean).join("");
   return `<article class="task event" data-id="${e.id}"${Theme.sx("event", e.style)}><span class="dot"></span>
     <div><div class="title">${ico("event", e.style)}${esc(e.title)}</div><div class="meta">${bits}</div>${e.notes ? `<div class="notes">${esc(e.notes)}</div>` : ""}</div>
@@ -363,7 +367,7 @@ async function goMonth(m, sel) {
 // ---------- notes ----------
 function noteHTML(n) {
   const snip = n.body.replace(/\s+/g, " ").trim();
-  const bits = [n.pinned ? "<span>Pinned</span>" : "", `<span>${esc(new Date(n.updated).toLocaleDateString())}</span>`, ...n.tags.map((x) => `<span>#${esc(x)}</span>`)].filter(Boolean).join("");
+  const bits = [n.pinned ? "<span>Pinned</span>" : "", visBadge(n), `<span>${esc(new Date(n.updated).toLocaleDateString())}</span>`, ...n.tags.map((x) => `<span>#${esc(x)}</span>`)].filter(Boolean).join("");
   return `<article class="note${n.pinned ? " pinned" : ""}" data-id="${n.id}"${Theme.sx("note", n.style)}>
     <div><div class="title">${ico("note", n.style)}${esc(n.title)}</div><div class="meta">${bits}</div>${snip ? `<div class="snippet">${esc(snip.slice(0, 160))}${snip.length > 160 ? "…" : ""}</div>` : ""}</div>
     <button class="edit">Open</button></article>`;
@@ -593,6 +597,7 @@ function openDialog(t, preset) {
   $("#fRep").value = t?.repeat || "none";
   $("#fTags").value = t ? t.tags.join(", ") : "";
   $("#fNotes").value = t?.notes || "";
+  $("#fVis").value = t?.visibility || "private";
   $("#fDel").hidden = !t;
   pickRender($("#fPick"), t ? "task:" + t.id : null, preset);
   $("#dlg").showModal();
@@ -622,6 +627,7 @@ function openEvent(e, day, preset) {
   $("#eUntil").value = e?.until || "";
   $("#eTags").value = e ? e.tags.join(", ") : "";
   $("#eNotes").value = e?.notes || "";
+  $("#eVis").value = e?.visibility || "private";
   $("#eHint").hidden = !e?.recurring;
   $("#eDel").hidden = !e;
   $("#eErr").textContent = "";
@@ -632,7 +638,7 @@ function openEvent(e, day, preset) {
 
 // ---------- note dialog ----------
 const pickSnap = () => [...document.querySelectorAll("#nPick input:checked")].map((i) => i.value).join();
-const noteSnap = () => JSON.stringify([$("#nTitle").value, $("#nBody").value, $("#nTags").value, $("#nPin").checked, pickSnap(), state.draftDirty]);
+const noteSnap = () => JSON.stringify([$("#nTitle").value, $("#nBody").value, $("#nTags").value, $("#nPin").checked, $("#nVis").value, pickSnap(), state.draftDirty]);
 function openNote(n, preset) {
   state.editingNote = n; loadDraft(n);
   $("#nHead").textContent = n ? "Edit note" : "New note";
@@ -640,6 +646,7 @@ function openNote(n, preset) {
   $("#nBody").value = n?.body || "";
   $("#nTags").value = n ? n.tags.join(", ") : "";
   $("#nPin").checked = !!n?.pinned;
+  $("#nVis").value = n?.visibility || "private";
   $("#nDel").hidden = !n;
   $("#nErr").textContent = "";
   pickRender($("#nPick"), n ? "note:" + n.id : null, preset);
@@ -702,6 +709,7 @@ function activateProfile(id) {
   state.profile = id; store.set(KEY_PROFILE, String(id));
   Object.assign(state, { tasks: [], events: [], notes: [], projects: [], portions: [], evAll: [], today: "", now: "", month: "", sel: "", win: null, map: {}, tmpReal: {}, sent: new Set(),
     tag: null, q: "", nq: "", ntag: null, scope: { tasks: "", cal: "", notes: "" }, base: { tasks: [], notes: [], events: [], projects: [], portions: [] } });
+  state.friends = null; state.viewing = null; updateFriendBadge();
   state.queue = readQueue(qkey());
   state.tmp = Math.min(0, ...state.queue.map((o) => o.tmp || 0));
   for (const x of ["#list", "#cal", "#dayEvents", "#dayTasks", "#notes", "#projects", "#projBody", "#date"]) $(x).textContent = "";
@@ -754,6 +762,86 @@ async function openAccount() {
   try { await refreshProfiles(); await renderKeys(); } catch (e) { if (e.message !== "unauthorized") $("#acErr").textContent = e.message; }
 }
 const acFail = (e) => { if (e.message !== "unauthorized") $("#acErr").textContent = e.message; };
+
+// ---------- friends ----------
+// Friends belong to a profile (its handle), so everything here acts as the profile on screen. The server decides who may see what;
+// this panel only sends requests and shows what comes back. Sharing itself is the "Who can see this" picker on each item.
+function visBadge(x) { return x && x.visibility === "friends" ? "<span>Friends</span>" : x && x.visibility === "public" ? "<span>Public</span>" : ""; }
+const frFail = (e) => { if (e.message !== "unauthorized") $("#frErr").textContent = e.message; };
+function updateFriendBadge() {
+  const n = state.friends?.incoming.length || 0, b = $("#frBadge");
+  b.hidden = !n; b.textContent = n;
+}
+async function loadFriends() {
+  const f = await api("/api/friends");
+  state.friends = f; updateFriendBadge();
+  if ($("#frdlg").open) renderFriends();
+  return f;
+}
+const refreshFriends = () => loadFriends().catch(() => {}); // quiet: only feeds the badge
+function renderFriends() {
+  const f = state.friends;
+  if (!f) { $("#frWho").textContent = "Loading…"; for (const x of ["#frIn", "#frFriends", "#frOut"]) $(x).innerHTML = ""; return; }
+  $("#frAdd").hidden = !f.username;
+  $("#frWho").textContent = f.username
+    ? `You are @${f.username}. Friends only ever see items you set to “My friends” or “Anyone”.` + (state.queue.length ? ` You have ${state.queue.length} unsent edit${state.queue.length === 1 ? "" : "s"}; sharing changes reach friends after Refresh.` : "")
+    : "This profile has no handle yet, so nobody can find or friend it. Add one in Account first.";
+  const row = (u, acts, sub) => `<div class="item" data-user="${esc(u)}"><div class="info"><strong>@${esc(u)}</strong>${sub ? `<div class="sub">${sub}</div>` : ""}</div>${acts}</div>`;
+  $("#frIn").innerHTML = f.incoming.length ? `<h3>Requests to you</h3>` + f.incoming.map((u) => row(u, '<button data-act="accept" class="primary">Accept</button><button data-act="decline">Decline</button>')).join("") : "";
+  $("#frFriends").innerHTML = f.friends.length ? f.friends.map((u) => row(u, '<button data-act="view">See shared</button><button data-act="unfriend" class="danger">Unfriend</button>')).join("")
+    : '<p class="hint">No friends yet. Send a request with their handle above.</p>';
+  $("#frOut").innerHTML = f.outgoing.length ? `<h3>Waiting for them</h3>` + f.outgoing.map((u) => row(u, '<button data-act="view">See public</button><button data-act="cancel">Cancel</button>', "Request sent")).join("") : "";
+}
+function sharedHTML(v) {
+  const dot = (arr) => arr.filter(Boolean).join("");
+  const tasks = v.tasks.map((t) => `<div class="shared"><div class="title${t.done ? " done" : ""}">${esc(t.text)}</div>
+    <div class="meta">${dot([t.due ? `<span>${esc(t.due)}</span>` : "", t.priority !== "normal" ? `<span>${esc(t.priority)} priority</span>` : "", t.repeat ? `<span>Repeats ${esc(t.repeat)}</span>` : "", visBadge(t), ...t.tags.map((x) => `<span>#${esc(x)}</span>`)])}</div>
+    ${t.notes ? `<div class="notes">${esc(t.notes)}</div>` : ""}</div>`).join("");
+  const events = v.events.map((e) => `<div class="shared"><div class="title">${esc(e.title)}</div>
+    <div class="meta">${dot([`<span>${esc(e.start.slice(0, 10))} · ${esc(evTime(e))}</span>`, e.location ? `<span>${esc(e.location)}</span>` : "", e.recurring ? `<span>Repeats ${esc(e.repeat)}</span>` : "", visBadge(e), ...e.tags.map((x) => `<span>#${esc(x)}</span>`)])}</div>
+    ${e.notes ? `<div class="notes">${esc(e.notes)}</div>` : ""}</div>`).join("");
+  const notes = v.notes.map((n) => `<details class="shared"><summary>${esc(n.title)} <span class="meta inline">${dot([visBadge(n), ...n.tags.map((x) => `<span>#${esc(x)}</span>`)])}</span></summary><div class="nbody">${esc(n.body) || '<span class="hint">Empty note</span>'}</div></details>`).join("");
+  const sect = (name, html, empty) => `<h3>${name}</h3>${html || `<p class="hint">${empty}</p>`}`;
+  const rel = v.relation === "friend" ? "You're friends: showing public and friends-only items." : "Not friends yet: showing public items only.";
+  return `<hr><div class="row"><h2>@${esc(v.user)}</h2><span class="grow"></span><button type="button" data-act="hideview">Hide</button></div><p class="hint">${rel} Open tasks, events for the next 30 days, and notes.</p>`
+    + sect("Tasks", tasks, "No shared tasks.") + sect(`Events ${esc(v.from)} to ${esc(v.to)}`, events, "No shared events in this range.") + sect("Notes", notes, "No shared notes.");
+}
+async function viewShared(user) {
+  const box = $("#frView");
+  box.hidden = false; box.innerHTML = '<hr><p class="hint">Loading…</p>';
+  try {
+    const v = await api("/u/" + encodeURIComponent(user) + "?kind=all&status=open");
+    state.viewing = user; box.innerHTML = sharedHTML(v); box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  } catch (e) { box.hidden = true; state.viewing = null; frFail(e); }
+}
+async function frAct(path, opts, done) {
+  $("#frErr").textContent = "";
+  try { const r = await api(path, opts); if (r.message) toast(r.message); await loadFriends(); if (done) done(r); }
+  catch (e) { frFail(e); }
+}
+$("#friends").onclick = async () => {
+  $("#frErr").textContent = ""; $("#frView").hidden = true; state.viewing = null;
+  renderFriends(); $("#frdlg").showModal();
+  try { await loadFriends(); } catch (e) { frFail(e); }
+};
+$("#frClose").onclick = () => $("#frdlg").close();
+$("#frAdd").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const username = $("#frName").value.trim().toLowerCase().replace(/^@/, "");
+  frAct("/api/friends/request", { method: "POST", body: { username } }, () => { $("#frName").value = ""; });
+});
+$("#frdlg").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]");
+  if (!b) return;
+  const user = b.closest("[data-user]")?.dataset.user, enc = encodeURIComponent(user || ""), act = b.dataset.act;
+  const gone = () => { if (state.viewing === user) { $("#frView").hidden = true; state.viewing = null; } };
+  if (act === "hideview") { $("#frView").hidden = true; state.viewing = null; }
+  else if (act === "view") viewShared(user);
+  else if (act === "accept") frAct("/api/friends/respond", { method: "POST", body: { username: user, accept: true } });
+  else if (act === "decline") frAct("/api/friends/respond", { method: "POST", body: { username: user, accept: false } });
+  else if (act === "cancel") frAct("/api/friends/" + enc, { method: "DELETE" }, gone);
+  else if (act === "unfriend") { if (confirm(`Unfriend @${user}? Anything you shared with friends becomes invisible to them again.`)) frAct("/api/friends/" + enc, { method: "DELETE" }, gone); }
+});
 
 // ---------- events: shell + tasks ----------
 $("#loginTabs").onclick = (e) => { if (e.target.dataset.mode) setMode(e.target.dataset.mode); };
@@ -902,7 +990,7 @@ $("#fDel").onclick = () => {
 $("#edit").addEventListener("submit", () => {
   const d = $("#fDate").value, tm = $("#fTime").value;
   const body = withDraft({ text: $("#fText").value, due: d ? (tm ? `${d} ${tm}` : d) : "", priority: $("#fPri").value, repeat: $("#fRep").value,
-    tags: splitTags($("#fTags").value), notes: $("#fNotes").value });
+    tags: splitTags($("#fTags").value), notes: $("#fNotes").value, visibility: $("#fVis").value });
   const t = state.editing, op = t ? { kind: "tasks", op: "update", ...tgt(t), data: body } : { kind: "tasks", op: "create", data: body };
   if (!t) $("#quickText").value = "";
   queueOp(op);
@@ -943,7 +1031,7 @@ $("#eForm").addEventListener("submit", (ev) => {
   const rep = $("#eRep").value, start = all ? sd : `${sd} ${st}`, end = all ? (ed && ed !== sd ? ed : "") : (et ? `${ed || sd} ${et}` : "");
   if (end && end < start) { $("#eErr").textContent = "The end can't be before the start."; return; }
   const body = withDraft({ title: $("#eTitle").value, start, end, location: $("#eLoc").value, repeat: rep, until: rep === "none" ? "" : $("#eUntil").value,
-    tags: splitTags($("#eTags").value), notes: $("#eNotes").value });
+    tags: splitTags($("#eTags").value), notes: $("#eNotes").value, visibility: $("#eVis").value });
   const op = e ? { kind: "events", op: "update", ...tgt(e), data: body } : { kind: "events", op: "create", data: body };
   queueOp(op);
   pickSave($("#ePick"), "event:" + (e ? e.id : op.tmp));
@@ -971,7 +1059,7 @@ $("#nForm").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const n = state.editingNote;
   $("#nErr").textContent = "";
-  const body = withDraft({ title: $("#nTitle").value, body: $("#nBody").value, tags: splitTags($("#nTags").value), pinned: $("#nPin").checked });
+  const body = withDraft({ title: $("#nTitle").value, body: $("#nBody").value, tags: splitTags($("#nTags").value), pinned: $("#nPin").checked, visibility: $("#nVis").value });
   if (!body.title.trim() && !body.body.trim()) { $("#nErr").textContent = "Write something first."; return; }
   // The stale-save guard only applies to a note the server already has, and not while a sync is mid-flight.
   if (n && n.id > 0 && !state.syncing) body.if_updated = n.updated;
