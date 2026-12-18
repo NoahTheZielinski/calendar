@@ -73,6 +73,7 @@
     <button data-view="tasks" aria-pressed="true">Tasks</button>
     <button data-view="cal" aria-pressed="false">Calendar</button>
     <button data-view="notes" aria-pressed="false">Notes</button>
+    <button data-view="projects" aria-pressed="false">Projects</button>
   </nav>
 
   <section id="view-tasks">
@@ -82,7 +83,7 @@
       <button type="button" id="moreBtn">Details</button>
     </form>
     <nav id="chips" aria-label="Filter"></nav>
-    <div class="row filters"><input id="search" type="search" placeholder="Search tasks"><div id="tags"></div></div>
+    <div class="row filters"><input id="search" type="search" placeholder="Search tasks"><select class="scope" data-view="tasks" aria-label="Filter by project" hidden></select><div id="tags"></div></div>
     <div id="list"></div>
   </section>
 
@@ -94,6 +95,7 @@
       <span class="grow"></span>
       <button id="todayBtn">Today</button>
     </div>
+    <div class="row"><select class="scope" data-view="cal" aria-label="Filter by project" hidden></select></div>
     <div id="cal" class="cal"></div>
     <div id="day">
       <div class="row">
@@ -109,10 +111,41 @@
   <section id="view-notes" hidden>
     <div class="row">
       <input id="noteSearch" type="search" placeholder="Search notes" class="grow">
+      <select class="scope" data-view="notes" aria-label="Filter by project" hidden></select>
       <button id="newNote" class="primary">New note</button>
     </div>
     <div id="noteTags"></div>
     <div id="notes"></div>
+  </section>
+
+  <section id="view-projects" hidden>
+    <div id="projListWrap">
+      <div class="row">
+        <input id="projSearch" type="search" placeholder="Search projects" class="grow">
+        <button id="newProject" class="primary">New project</button>
+      </div>
+      <div id="projects"></div>
+    </div>
+    <div id="projDetail" hidden>
+      <div class="row">
+        <button id="projBack">‹ Projects</button>
+        <span class="grow"></span>
+        <button id="projEdit">Edit project</button>
+      </div>
+      <h2 id="projName"></h2>
+      <p id="projDesc" class="pdesc"></p>
+      <form id="pQuick" class="row">
+        <input id="pQuickText" class="grow" placeholder="Add a task to this project" autocomplete="off">
+        <button class="primary">Add task</button>
+      </form>
+      <div class="row ptools">
+        <button id="pNewPortion">New portion</button>
+        <button id="pLink">Link existing…</button>
+        <button id="pNewNote">New note</button>
+        <button id="pNewEvent">New event</button>
+      </div>
+      <div id="projBody"></div>
+    </div>
   </section>
 </div>
 
@@ -128,6 +161,7 @@
     </div>
     <label>Tags<input id="fTags" placeholder="home, errands"></label>
     <label>Notes<textarea id="fNotes" rows="3"></textarea></label>
+    <fieldset class="projpick" id="fPick" hidden><legend>Projects</legend><div class="picks"></div></fieldset>
     <div class="row end">
       <button type="button" id="fDel" class="danger">Delete task</button>
       <span class="grow"></span>
@@ -155,6 +189,7 @@
     </div>
     <label>Tags<input id="eTags" placeholder="work, family"></label>
     <label>Notes<textarea id="eNotes" rows="3"></textarea></label>
+    <fieldset class="projpick" id="ePick" hidden><legend>Projects</legend><div class="picks"></div></fieldset>
     <p id="eHint" class="hint" hidden>This edits every occurrence of the repeating event.</p>
     <p id="eErr" class="err" role="alert"></p>
     <div class="row end">
@@ -173,12 +208,55 @@
     <label>Note<textarea id="nBody" rows="14"></textarea></label>
     <label>Tags<input id="nTags" placeholder="ideas, work"></label>
     <label class="inline"><input type="checkbox" id="nPin"> Pinned</label>
+    <fieldset class="projpick" id="nPick" hidden><legend>Projects</legend><div class="picks"></div></fieldset>
     <p id="nErr" class="err" role="alert"></p>
     <div class="row end">
       <button type="button" id="nDel" class="danger">Delete note</button>
       <span class="grow"></span>
       <button type="button" id="nCancel">Cancel</button>
       <button class="primary">Save note</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="prdlg">
+  <form id="prForm">
+    <h2 id="prHead"></h2>
+    <label>Name<input id="prName" maxlength="120" required></label>
+    <label>Description<textarea id="prDesc" rows="4" placeholder="Optional"></textarea></label>
+    <div class="row end">
+      <button type="button" id="prDel" class="danger">Delete project</button>
+      <span class="grow"></span>
+      <button type="button" id="prCancel">Cancel</button>
+      <button class="primary">Save project</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="podlg">
+  <form id="poForm">
+    <h2 id="poHead"></h2>
+    <label>Name<input id="poName" maxlength="120" required></label>
+    <label>Notes<textarea id="poNotes" rows="4" placeholder="Optional"></textarea></label>
+    <p class="hint">Use “Link…” on the portion to connect it to tasks, events, notes and other portions.</p>
+    <div class="row end">
+      <button type="button" id="poDel" class="danger">Delete portion</button>
+      <span class="grow"></span>
+      <button type="button" id="poCancel">Cancel</button>
+      <button class="primary">Save portion</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="lkdlg">
+  <form id="lkForm">
+    <h2 id="lkHead"></h2>
+    <input id="lkQ" type="search" placeholder="Search" autocomplete="off">
+    <div id="lkList"></div>
+    <div class="row end">
+      <span class="grow"></span>
+      <button type="button" id="lkCancel">Cancel</button>
+      <button class="primary">Save links</button>
     </div>
   </form>
 </dialog>
