@@ -69,6 +69,7 @@
       <select id="profileSel" aria-label="Profile"></select>
       <button id="refresh" title="Refresh" aria-label="Refresh">Refresh</button>
       <button id="appearance">Appearance</button>
+      <button id="friends">Friends<span id="frBadge" class="pill" hidden></span></button>
       <button id="account">Account</button>
     </div>
   </header>
@@ -165,6 +166,7 @@
     </div>
     <label>Tags<input id="fTags" placeholder="home, errands"></label>
     <label>Notes<textarea id="fNotes" rows="3"></textarea></label>
+    <label>Who can see this<select id="fVis"><option value="private">Only me</option><option value="friends">My friends</option><option value="public">Anyone (public link)</option></select></label>
     <fieldset class="projpick" id="fPick" hidden><legend>Projects</legend><div class="picks"></div></fieldset>
     <div class="row end">
       <button type="button" id="fDel" class="danger">Delete task</button>
@@ -194,6 +196,7 @@
     </div>
     <label>Tags<input id="eTags" placeholder="work, family"></label>
     <label>Notes<textarea id="eNotes" rows="3"></textarea></label>
+    <label>Who can see this<select id="eVis"><option value="private">Only me</option><option value="friends">My friends</option><option value="public">Anyone (public link)</option></select></label>
     <fieldset class="projpick" id="ePick" hidden><legend>Projects</legend><div class="picks"></div></fieldset>
     <p id="eHint" class="hint" hidden>This edits every occurrence of the repeating event.</p>
     <p id="eErr" class="err" role="alert"></p>
@@ -214,6 +217,7 @@
     <label>Note<textarea id="nBody" rows="14"></textarea></label>
     <label>Tags<input id="nTags" placeholder="ideas, work"></label>
     <label class="inline"><input type="checkbox" id="nPin"> Pinned</label>
+    <label>Who can see this<select id="nVis"><option value="private">Only me</option><option value="friends">My friends</option><option value="public">Anyone (public link)</option></select></label>
     <fieldset class="projpick" id="nPick" hidden><legend>Projects</legend><div class="picks"></div></fieldset>
     <p id="nErr" class="err" role="alert"></p>
     <div class="row end">
@@ -340,6 +344,21 @@
     <p id="pErr" class="err" role="alert"></p>
     <div class="row end"><span class="grow"></span><button type="button" id="pCancel">Cancel</button><button class="danger">Delete profile</button></div>
   </form>
+</dialog>
+
+<dialog id="frdlg">
+  <div class="row"><h2>Friends</h2><span class="grow"></span><button type="button" id="frClose">Close</button></div>
+  <p id="frWho" class="hint"></p>
+  <form id="frAdd" class="row addrow">
+    <input id="frName" placeholder="Friend's handle, e.g. sam" autocapitalize="none" autocomplete="off" required pattern="@?[a-z0-9_\-]{3,30}" title="3-30 characters: lowercase letters, digits, _ or -">
+    <button class="primary">Send request</button>
+  </form>
+  <div id="frIn"></div>
+  <h3>Your friends</h3>
+  <div id="frFriends"></div>
+  <div id="frOut"></div>
+  <p id="frErr" class="err" role="alert"></p>
+  <div id="frView" hidden></div>
 </dialog>
 
 <div id="toast" role="status"></div>
