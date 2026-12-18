@@ -9,12 +9,50 @@
 <body>
 <main id="login" hidden>
   <h1>Planner</h1>
-  <form id="loginForm">
-    <label>Worker URL<input id="url" type="url" required></label>
-    <label>API key<input id="key" type="password" autocomplete="current-password" required></label>
-    <p id="loginErr" class="err" role="alert"></p>
-    <button class="primary">Connect</button>
-    <p class="hint">Your key is saved in this browser only.</p>
+  <label>Worker URL<input id="url" type="url"></label>
+  <nav id="loginTabs" class="seg" aria-label="How do you want to get in?">
+    <button type="button" data-mode="signin" aria-pressed="true">Sign in</button>
+    <button type="button" data-mode="create" aria-pressed="false">Create account</button>
+    <button type="button" data-mode="legacy" aria-pressed="false">Old API key</button>
+  </nav>
+  <form id="loginForm" data-mode="signin">
+    <label>Username<input id="lUser" autocomplete="username" autocapitalize="none" required></label>
+    <label>Password<input id="lPw" type="password" autocomplete="current-password" required></label>
+    <button class="primary wide">Sign in</button>
+  </form>
+  <form id="createForm" data-mode="create" hidden>
+    <label>Sign-up key<input id="cKey" type="password" autocomplete="off" required></label>
+    <label>Username<input id="cUser" autocomplete="username" autocapitalize="none" required pattern="[a-z0-9_\-]{3,30}" title="3-30 characters: lowercase letters, digits, _ or -"></label>
+    <label>Password<input id="cPw" type="password" autocomplete="new-password" minlength="8" required></label>
+    <button class="primary wide">Create account</button>
+    <p class="hint">The sign-up key is sent once to create the account and is not saved.</p>
+  </form>
+  <form id="legacyForm" data-mode="legacy" hidden>
+    <label>Old API key<input id="oKey" type="password" autocomplete="off" required></label>
+    <button class="primary wide">Continue</button>
+    <p class="hint">Used this app before accounts existed? Paste your old key. Your data is found and moved into a new account.</p>
+  </form>
+  <p id="loginErr" class="err" role="alert"></p>
+</main>
+
+<main id="setup" hidden>
+  <h1>Set up your account</h1>
+  <p id="setupFound" class="found"></p>
+  <form id="setupForm">
+    <label>Username (for signing in)<input id="sUser" autocomplete="username" autocapitalize="none" required pattern="[a-z0-9_\-]{3,30}" title="3-30 characters: lowercase letters, digits, _ or -"></label>
+    <div class="grid">
+      <label>Password<input id="sPw" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label>Confirm password<input id="sPw2" type="password" autocomplete="new-password" minlength="8" required></label>
+    </div>
+    <div class="grid">
+      <label>Name for this profile<input id="sLabel" value="Main" maxlength="60"></label>
+      <label>Handle (what friends see)<input id="sHandle" autocapitalize="none" pattern="[a-z0-9_\-]{3,30}" title="3-30 characters: lowercase letters, digits, _ or -"></label>
+    </div>
+    <label class="inline"><input type="checkbox" id="sKeep"> Keep my old key working for Claude connectors</label>
+    <p class="hint">If unchecked, the old key stops working right away. You can make new connector keys any time under Account.</p>
+    <p id="setupErr" class="err" role="alert"></p>
+    <button class="primary wide">Create account and move my data</button>
+    <button type="button" id="setupCancel" class="wide plain">Not now</button>
   </form>
 </main>
 
@@ -25,8 +63,9 @@
       <p id="summary"></p>
     </div>
     <div class="row">
+      <select id="profileSel" aria-label="Profile"></select>
       <button id="refresh" title="Refresh" aria-label="Refresh">Refresh</button>
-      <button id="logout">Sign out</button>
+      <button id="account">Account</button>
     </div>
   </header>
 
@@ -141,6 +180,52 @@
       <button type="button" id="nCancel">Cancel</button>
       <button class="primary">Save note</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="acdlg">
+  <div class="row"><h2>Account</h2><span class="grow"></span><button type="button" id="acClose">Close</button></div>
+  <p id="acWho" class="hint"></p>
+
+  <h3>Profiles</h3>
+  <p class="hint">Each profile has its own tasks, events, notes and friends. Switch between them from the menu at the top.</p>
+  <div id="profList"></div>
+  <form id="profForm" class="row addrow">
+    <input id="pLabel" placeholder="Name, e.g. Work" maxlength="60" required>
+    <input id="pHandle" placeholder="handle" autocapitalize="none" required pattern="[a-z0-9_\-]{3,30}" title="3-30 characters: lowercase letters, digits, _ or -">
+    <button class="primary">Add profile</button>
+  </form>
+
+  <h3>Connector keys</h3>
+  <p class="hint">Signing in never gives Claude access. To connect a connector, make a key for the profile it should open. A key opens only that profile.</p>
+  <div id="keyList"></div>
+  <form id="keyForm">
+    <div class="grid">
+      <label>Label<input id="kLabel" placeholder="Claude on my laptop" maxlength="60"></label>
+      <label>Profile<select id="kProf"></select></label>
+    </div>
+    <div class="row addrow">
+      <label class="grow">Expires<select id="kDays"><option value="7">After 7 days</option><option value="30">After 30 days</option><option value="90" selected>After 90 days</option><option value="365">After 1 year</option><option value="0">Never</option></select></label>
+      <button class="primary">Generate key</button>
+    </div>
+  </form>
+  <div id="keyOut" class="keyout" hidden>
+    <p><strong>Copy this key now.</strong> It is shown once and can't be recovered.</p>
+    <div class="row"><input id="kOut" readonly class="grow"><button type="button" id="kCopy">Copy</button></div>
+    <p class="hint">Use it as the bearer token for <code id="kUrl"></code></p>
+  </div>
+
+  <p id="acErr" class="err" role="alert"></p>
+  <div class="row end"><span class="grow"></span><button type="button" id="logout" class="danger">Sign out</button></div>
+</dialog>
+
+<dialog id="pdlg">
+  <form id="pForm">
+    <h2 id="pHead"></h2>
+    <p>This permanently deletes the profile's tasks, events, notes, friendships and connector keys.</p>
+    <label>Enter your password to confirm<input id="pPw" type="password" autocomplete="current-password" required></label>
+    <p id="pErr" class="err" role="alert"></p>
+    <div class="row end"><span class="grow"></span><button type="button" id="pCancel">Cancel</button><button class="danger">Delete profile</button></div>
   </form>
 </dialog>
 
