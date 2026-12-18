@@ -260,3 +260,16 @@ details.grp details.grp { margin-left: 8px; }
 .sxpreview > * { margin-bottom: 0 !important; }
 #sxSize.bad { color: var(--late); }
 @media (max-width: 560px) { .fld { grid-template-columns: 1fr 2em; } .fld .fl { grid-column: 1 / -1; } }
+
+/* friends and sharing */
+#frBadge { margin-left: 6px; }
+#frdlg { width: min(640px, calc(100vw - 24px)); }
+#frdlg h3 { margin-top: 18px; }
+#frdlg hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0 12px; }
+#frView h2 { font-size: 1.15rem; margin: 0; }
+.shared { padding: 9px 10px; margin-top: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.shared .title.done { text-decoration: line-through; color: var(--mute); }
+.shared .notes { white-space: pre-wrap; color: var(--mute); font-size: 0.9rem; margin-top: 4px; }
+details.shared summary { cursor: pointer; font-weight: 600; }
+details.shared .nbody { white-space: pre-wrap; margin-top: 8px; font-size: 0.95rem; }
+.meta.inline { display: inline-flex; margin: 0 0 0 6px; font-weight: 400; }
