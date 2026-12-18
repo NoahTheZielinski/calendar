@@ -6,12 +6,15 @@ const state = {
   view: "tasks", filter: "open", tag: null, q: "", editing: null,
   month: "", sel: "", editingEvent: null,
   nq: "", ntag: null, editingNote: null, noteSnap: "",
+  queue: [], sent: new Set(), syncing: false, again: false, seq: 0, tmp: 0, map: {}, tmpReal: {}, win: null,
 };
 
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
 };
+state.queue = (() => { try { return JSON.parse(store.get("tasks.queue") || "[]"); } catch { return []; } })();
+state.tmp = Math.min(0, ...state.queue.map((o) => o.tmp || 0));
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const shift = (d, n) => { const x = new Date(d + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const monthStart = (d) => d.slice(0, 7) + "-01";
@@ -42,21 +45,106 @@ async function api(path, opts = {}) {
   if (!res.ok) throw new Error(body.error || res.statusText);
   return body;
 }
-async function loadEvents(m = state.month) {
-  const [from, to] = gridRange(m), r = await api(`/api/events?from=${from}&to=${to}`);
-  if (m === state.month) state.events = r.events; // ignore a slow response for a month we already left
+// ---------- local-first sync ----------
+// Edits apply on screen at once and wait in a queue (saved in this browser). The queue goes to the server in ONE
+// request when you press Refresh, when the tab is hidden or closed, or on your next visit. That same request
+// returns fresh data. Every op has a unique id, so a resend after a cut-off request is harmless.
+const saveQueue = () => store.set("tasks.queue", state.queue.length ? JSON.stringify(state.queue) : null);
+const localToday = () => new Date().toLocaleDateString("en-CA");
+const lower = (a) => [...new Set([].concat(a || []).map((t) => String(t).trim().toLowerCase().replace(/^#/, "")).filter(Boolean))];
+const autoTitle = (b) => (b.split("\n").find((l) => l.trim()) || "").trim().slice(0, 60) || "Untitled";
+const tk = (o) => o.ref || o.id;
+const idOf = (o) => o.id ?? state.map[o.ref] ?? state.queue.find((q) => q.opId === o.ref)?.tmp;
+// How a queued op points at an item: its real id, or (for an item created this session) the op that created it.
+const tgt = (item) => item.id > 0 ? { id: item.id } : state.tmpReal[item.id] ? { id: state.tmpReal[item.id] } : { ref: state.queue.find((o) => o.tmp === item.id)?.opId };
+
+function applyLocal(op) {
+  const id = op.op === "create" ? op.tmp : idOf(op), d = op.data || {}, now = new Date().toISOString();
+  if (op.op === "delete") { state[op.kind] = state[op.kind].filter((x) => x.id !== id); return; }
+  if (op.kind === "tasks") {
+    if (op.op === "create") state.tasks.push({ id, text: d.text, done: false, created: now, completed: null, due: d.due || null, priority: d.priority || "normal", tags: lower(d.tags), notes: d.notes || "", repeat: d.repeat && d.repeat !== "none" ? d.repeat : null });
+    else {
+      const t = state.tasks.find((x) => x.id === id);
+      if (!t) return;
+      if ("text" in d) t.text = d.text;
+      if ("due" in d) t.due = d.due || null;
+      if ("priority" in d) t.priority = d.priority;
+      if ("tags" in d) t.tags = lower(d.tags);
+      if ("notes" in d) t.notes = d.notes;
+      if ("repeat" in d) t.repeat = d.repeat === "none" ? null : d.repeat;
+      if ("done" in d) { t.done = d.done; t.completed = d.done ? now : null; }
+    }
+  } else if (op.kind === "notes") {
+    if (op.op === "create") state.notes.push({ id, title: d.title || autoTitle(d.body || ""), body: d.body || "", tags: lower(d.tags), pinned: !!d.pinned, created: now, updated: now });
+    else { // `updated` stays the server's stamp: it is what the stale-save guard compares against
+      const n = state.notes.find((x) => x.id === id);
+      if (!n) return;
+      if ("body" in d) n.body = d.body;
+      if ("tags" in d) n.tags = lower(d.tags);
+      if ("pinned" in d) n.pinned = d.pinned;
+      if ("title" in d) n.title = d.title || autoTitle(n.body);
+    }
+  } else if (op.op === "create") { // events: state.events holds expanded occurrences
+    const rep = d.repeat && d.repeat !== "none" ? d.repeat : null;
+    state.events.push({ id, title: d.title, start: d.start, end: d.end || null, location: d.location || "", notes: d.notes || "", tags: lower(d.tags), repeat: rep, until: d.until || null, allDay: d.start.length === 10, recurring: !!rep, seriesStart: d.start, seriesEnd: d.end || null });
+  } else {
+    for (const e of state.events.filter((x) => x.id === id)) {
+      for (const k of ["title", "location", "notes"]) if (k in d) e[k] = d[k];
+      if ("tags" in d) e.tags = lower(d.tags);
+      // Repeating events get their new dates/times from the server on the next sync.
+      if (!e.recurring && "start" in d) Object.assign(e, { start: d.start, end: d.end || null, allDay: d.start.length === 10, seriesStart: d.start, seriesEnd: d.end || null });
+    }
+  }
 }
-async function load() {
+function queueOp(op) {
+  const newId = () => "o" + Date.now().toString(36) + (++state.seq).toString(36) + Math.random().toString(36).slice(2, 5);
+  op.opId = newId();
+  if (op.op === "create") op.tmp = --state.tmp;
+  const prev = op.op === "update" && state.queue.find((o) => o.op === "update" && o.kind === op.kind && tk(o) === tk(op) && !state.sent.has(o.opId));
+  if (prev) { // fold into the earlier unsent edit of the same item
+    if (prev.flushed) { delete prev.data.if_updated; delete op.data.if_updated; prev.flushed = false; prev.opId = op.opId; }
+    Object.assign(prev.data, op.data);
+  } else state.queue.push(op);
+  applyLocal(op); saveQueue();
+  if (state.today) render();
+}
+async function sync() {
+  if (state.syncing) { state.again = true; return; }
+  state.syncing = true; $("#refresh").disabled = true;
   try {
-    Object.assign(state, await api("/api/tasks"));
-    if (!state.month) { state.month = monthStart(state.today); state.sel = state.today; }
-    await Promise.all([loadEvents(), api("/api/notes").then((r) => { state.notes = r.notes; })]);
-    render();
+    do {
+      state.again = false;
+      const batch = state.queue.slice(0, 200), center = state.month || monthStart(localToday());
+      state.sent = new Set(batch.map((o) => o.opId));
+      const r = await api("/api/sync", { method: "POST", body: JSON.stringify({ ops: batch, from: shift(center, -92), to: shift(center, 400) }) });
+      state.queue = state.queue.filter((o) => !state.sent.has(o.opId));
+      for (const o of batch) if (o.op === "create" && r.created[o.opId]) state.tmpReal[o.tmp] = r.created[o.opId];
+      Object.assign(state, { tasks: r.tasks, notes: r.notes, events: r.events, today: r.today, now: r.now, win: [r.from, r.to], map: { ...state.map, ...r.created } });
+      if (!state.month) { state.month = monthStart(state.today); state.sel = state.today; }
+      for (const o of state.queue) applyLocal(o); // edits made while the request was in flight go back on top
+      for (const err of r.errors) {
+        const op = batch.find((o) => o.opId === err.opId);
+        if (op?.kind === "notes" && op.op === "update" && "body" in op.data && /changed somewhere else/.test(err.error)) {
+          queueOp({ kind: "notes", op: "create", data: { title: "Conflict copy", body: op.data.body, tags: op.data.tags } });
+          toast("A note changed elsewhere. Your version was saved as a new note.");
+        } else toast(err.error);
+      }
+      saveQueue(); render();
+    } while (state.queue.length || state.again);
   } catch (e) { if (e.message !== "unauthorized") toast(e.message); }
+  finally { state.syncing = false; state.sent = new Set(); $("#refresh").disabled = false; }
 }
-async function run(promise, okMsg) {
-  try { await promise; if (okMsg) toast(okMsg); await load(); }
-  catch (e) { if (e.message !== "unauthorized") toast(e.message); }
+const load = () => sync();
+// Best-effort send when the tab is hidden or closed. The queue is kept until a normal sync confirms it,
+// so if this request is cut off the edits are simply sent again (the server skips what it already applied).
+function flushOnExit() {
+  if (!state.queue.length || state.syncing || $("#app").hidden || !state.month) return;
+  const body = JSON.stringify({ ops: state.queue.slice(0, 200), from: shift(state.month, -92), to: shift(state.month, 400) });
+  if (body.length > 60000) return; // too big for a background request: stays queued for next visit
+  for (const o of state.queue) o.flushed = true;
+  saveQueue();
+  fetch((store.get(KEY_URL) || DEFAULT_URL).replace(/\/+$/, "") + "/api/sync", { method: "POST", keepalive: true, body,
+    headers: { Authorization: "Bearer " + store.get(KEY_KEY), "Content-Type": "application/json" } }).catch(() => {});
 }
 
 // ---------- tasks ----------
@@ -155,8 +243,9 @@ function renderCal() {
 }
 async function goMonth(m, sel) {
   state.month = m; if (sel) state.sel = sel;
-  render();
-  try { await loadEvents(m); render(); } catch (e) { if (e.message !== "unauthorized") toast(e.message); }
+  const [f, t] = gridRange(m);
+  if (state.win && (f < state.win[0] || t > state.win[1])) await sync(); // outside the loaded window: one sync re-centres it
+  else render();
 }
 
 // ---------- notes ----------
@@ -180,6 +269,8 @@ function renderNotes() {
 // ---------- shared render ----------
 function render() {
   $("#date").textContent = longDay(state.today);
+  $("#refresh").textContent = state.queue.length ? `Refresh (${state.queue.length})` : "Refresh";
+  $("#refresh").classList.toggle("dirty", state.queue.length > 0);
   const c = counts(), [f, t] = gridRange(state.month);
   const evToday = state.today >= f && state.today <= t ? eventsOn(state.today).length : 0; // only known while today is on screen's grid
   const bits = [];
@@ -291,7 +382,14 @@ $("#loginForm").addEventListener("submit", async (e) => {
   try { await api("/api/tasks"); showApp(); }
   catch (err) { if (err.message !== "unauthorized") $("#loginErr").textContent = err.message; }
 });
-$("#logout").onclick = () => signOut();
+$("#logout").onclick = async () => {
+  if (state.queue.length) {
+    await sync();
+    if (state.queue.length && !confirm("Some changes couldn't be saved. Sign out and discard them?")) return;
+    state.queue = []; saveQueue();
+  }
+  signOut();
+};
 $("#refresh").onclick = load;
 $("#tabs").onclick = (e) => { const v = e.target.dataset.view; if (v) { state.view = v; render(); } };
 $("#quick").addEventListener("submit", (e) => {
@@ -299,7 +397,8 @@ $("#quick").addEventListener("submit", (e) => {
   const o = parseQuick($("#quickText").value);
   if (!o.text) return toast("Type what the task is first.");
   $("#quickText").value = "";
-  run(api("/api/tasks", { method: "POST", body: JSON.stringify(o) }), "Task added");
+  queueOp({ kind: "tasks", op: "create", data: o });
+  toast("Task added");
 });
 $("#moreBtn").onclick = () => openDialog(null);
 $("#chips").onclick = (e) => { const f = e.target.dataset.f; if (f) { state.filter = f; render(); } };
@@ -309,8 +408,12 @@ function taskClick(e) {
   const card = e.target.closest(".task");
   if (!card) return;
   const t = state.tasks.find((x) => x.id === Number(card.dataset.id));
-  if (e.target.closest(".check")) run(api("/api/tasks/" + t.id, { method: "PATCH", body: JSON.stringify({ done: !t.done }) }), t.done ? "Reopened" : t.repeat ? "Done. Next one scheduled" : "Done");
-  else if (e.target.closest(".edit")) openDialog(t);
+  if (!t) return;
+  if (e.target.closest(".check")) {
+    const was = t.done, rep = t.repeat;
+    queueOp({ kind: "tasks", op: "update", ...tgt(t), data: { done: !was } });
+    toast(was ? "Reopened" : rep ? "Done. The next one appears when you refresh" : "Done");
+  } else if (e.target.closest(".edit")) openDialog(t);
 }
 $("#list").onclick = taskClick;
 $("#dayTasks").onclick = taskClick;
@@ -318,7 +421,8 @@ $("#fCancel").onclick = () => $("#dlg").close();
 $("#fDel").onclick = () => {
   if (!confirm("Delete this task permanently?")) return;
   $("#dlg").close();
-  run(api("/api/tasks/" + state.editing.id, { method: "DELETE" }), "Task deleted");
+  queueOp({ kind: "tasks", op: "delete", ...tgt(state.editing) });
+  toast("Task deleted");
 };
 $("#edit").addEventListener("submit", () => {
   const d = $("#fDate").value, tm = $("#fTime").value;
@@ -326,7 +430,8 @@ $("#edit").addEventListener("submit", () => {
     tags: splitTags($("#fTags").value), notes: $("#fNotes").value };
   const t = state.editing;
   if (!t) $("#quickText").value = "";
-  run(api(t ? "/api/tasks/" + t.id : "/api/tasks", { method: t ? "PATCH" : "POST", body: JSON.stringify(body) }), t ? "Task saved" : "Task added");
+  queueOp(t ? { kind: "tasks", op: "update", ...tgt(t), data: body } : { kind: "tasks", op: "create", data: body });
+  toast(t ? "Task saved" : "Task added");
 });
 
 // ---------- events: calendar ----------
@@ -348,33 +453,24 @@ $("#dayEvents").onclick = (e) => {
 $("#eAll").onchange = syncEvent;
 $("#eRep").onchange = syncEvent;
 $("#eCancel").onclick = () => $("#edlg").close();
-$("#eDel").onclick = async () => {
+$("#eDel").onclick = () => {
   const e = state.editingEvent;
   if (!confirm(e.recurring ? "Delete this repeating event and all of its occurrences?" : "Delete this event permanently?")) return;
-  try {
-    await api("/api/events/" + e.id, { method: "DELETE" });
-    $("#edlg").close(); toast("Event deleted"); await load();
-  } catch (err) { if (err.message !== "unauthorized") $("#eErr").textContent = err.message; }
+  queueOp({ kind: "events", op: "delete", ...tgt(e) });
+  $("#edlg").close(); toast("Event deleted");
 };
-$("#eForm").addEventListener("submit", async (ev) => {
+$("#eForm").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const all = $("#eAll").checked, sd = $("#eSD").value, st = $("#eST").value, ed = $("#eED").value, et = $("#eET").value, e = state.editingEvent;
   $("#eErr").textContent = "";
   if (!all && !st) { $("#eErr").textContent = "Pick a start time, or check All day."; return; }
-  const rep = $("#eRep").value;
-  const body = {
-    title: $("#eTitle").value,
-    start: all ? sd : `${sd} ${st}`,
-    end: all ? (ed && ed !== sd ? ed : "") : (et ? `${ed || sd} ${et}` : ""),
-    location: $("#eLoc").value, repeat: rep, until: rep === "none" ? "" : $("#eUntil").value,
-    tags: splitTags($("#eTags").value), notes: $("#eNotes").value,
-  };
-  try {
-    await api(e ? "/api/events/" + e.id : "/api/events", { method: e ? "PATCH" : "POST", body: JSON.stringify(body) });
-    $("#edlg").close(); toast(e ? "Event saved" : "Event added");
-    state.month = monthStart(sd); state.sel = sd; // jump to where the event landed
-    await load();
-  } catch (err) { if (err.message !== "unauthorized") $("#eErr").textContent = err.message; }
+  const rep = $("#eRep").value, start = all ? sd : `${sd} ${st}`, end = all ? (ed && ed !== sd ? ed : "") : (et ? `${ed || sd} ${et}` : "");
+  if (end && end < start) { $("#eErr").textContent = "The end can't be before the start."; return; }
+  const body = { title: $("#eTitle").value, start, end, location: $("#eLoc").value, repeat: rep, until: rep === "none" ? "" : $("#eUntil").value,
+    tags: splitTags($("#eTags").value), notes: $("#eNotes").value };
+  queueOp(e ? { kind: "events", op: "update", ...tgt(e), data: body } : { kind: "events", op: "create", data: body });
+  $("#edlg").close(); toast(e ? "Event saved" : "Event added");
+  goMonth(monthStart(sd), sd); // jump to where the event landed
 });
 
 // ---------- events: notes ----------
@@ -388,27 +484,26 @@ $("#notes").onclick = (e) => {
 const noteDirty = () => noteSnap() !== state.noteSnap;
 $("#nCancel").onclick = () => { if (!noteDirty() || confirm("Discard your changes?")) $("#ndlg").close(); };
 $("#ndlg").addEventListener("cancel", (e) => { if (noteDirty() && !confirm("Discard your changes?")) e.preventDefault(); });
-$("#nDel").onclick = async () => {
+$("#nDel").onclick = () => {
   if (!confirm("Delete this note permanently?")) return;
-  try {
-    await api("/api/notes/" + state.editingNote.id, { method: "DELETE" });
-    $("#ndlg").close(); toast("Note deleted"); await load();
-  } catch (err) { if (err.message !== "unauthorized") $("#nErr").textContent = err.message; }
+  queueOp({ kind: "notes", op: "delete", ...tgt(state.editingNote) });
+  $("#ndlg").close(); toast("Note deleted");
 };
-$("#nForm").addEventListener("submit", async (ev) => {
+$("#nForm").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const n = state.editingNote;
   $("#nErr").textContent = "";
   const body = { title: $("#nTitle").value, body: $("#nBody").value, tags: splitTags($("#nTags").value), pinned: $("#nPin").checked };
-  if (n) body.if_updated = n.updated;
-  try {
-    await api(n ? "/api/notes/" + n.id : "/api/notes", { method: n ? "PATCH" : "POST", body: JSON.stringify(body) });
-    $("#ndlg").close(); toast(n ? "Note saved" : "Note added"); await load();
-  } catch (err) { if (err.message !== "unauthorized") $("#nErr").textContent = err.message; }
+  if (!body.title.trim() && !body.body.trim()) { $("#nErr").textContent = "Write something first."; return; }
+  // The stale-save guard only applies to a note the server already has, and not while a sync is mid-flight.
+  if (n && n.id > 0 && !state.syncing) body.if_updated = n.updated;
+  queueOp(n ? { kind: "notes", op: "update", ...tgt(n), data: body } : { kind: "notes", op: "create", data: body });
+  $("#ndlg").close(); toast(n ? "Note saved" : "Note added");
 });
 
-document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("#app").hidden) load(); });
-setInterval(() => { if (!document.hidden && !$("#app").hidden) load(); }, 60000);
+// No polling: data is fetched on open and on Refresh. Pending edits are sent when the tab is hidden or closed.
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushOnExit(); });
+addEventListener("pagehide", flushOnExit);
 
 // ---------- start ----------
 store.get(KEY_KEY) ? showApp() : signOut();
