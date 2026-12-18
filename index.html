@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Planner</title>
 <link rel="stylesheet" href="styles.css">
+<script src="theme.js"></script>
 </head>
 <body>
 <main id="login" hidden>
@@ -24,6 +25,7 @@
     <label>Sign-up key<input id="cKey" type="password" autocomplete="off" required></label>
     <label>Username<input id="cUser" autocomplete="username" autocapitalize="none" required pattern="[a-z0-9_\-]{3,30}" title="3-30 characters: lowercase letters, digits, _ or -"></label>
     <label>Password<input id="cPw" type="password" autocomplete="new-password" minlength="8" required></label>
+    <fieldset class="tpick" data-tpick><legend>Pick a look</legend></fieldset>
     <button class="primary wide">Create account</button>
     <p class="hint">The sign-up key is sent once to create the account and is not saved.</p>
   </form>
@@ -50,6 +52,7 @@
     </div>
     <label class="inline"><input type="checkbox" id="sKeep"> Keep my old key working for Claude connectors</label>
     <p class="hint">If unchecked, the old key stops working right away. You can make new connector keys any time under Account.</p>
+    <fieldset class="tpick" data-tpick><legend>Pick a look</legend></fieldset>
     <p id="setupErr" class="err" role="alert"></p>
     <button class="primary wide">Create account and move my data</button>
     <button type="button" id="setupCancel" class="wide plain">Not now</button>
@@ -65,6 +68,7 @@
     <div class="row">
       <select id="profileSel" aria-label="Profile"></select>
       <button id="refresh" title="Refresh" aria-label="Refresh">Refresh</button>
+      <button id="appearance">Appearance</button>
       <button id="account">Account</button>
     </div>
   </header>
@@ -132,8 +136,8 @@
         <span class="grow"></span>
         <button id="projEdit">Edit project</button>
       </div>
-      <h2 id="projName"></h2>
-      <p id="projDesc" class="pdesc"></p>
+      <div id="projHead"><h2 id="projName"></h2>
+      <p id="projDesc" class="pdesc"></p></div>
       <form id="pQuick" class="row">
         <input id="pQuickText" class="grow" placeholder="Add a task to this project" autocomplete="off">
         <button class="primary">Add task</button>
@@ -164,6 +168,7 @@
     <fieldset class="projpick" id="fPick" hidden><legend>Projects</legend><div class="picks"></div></fieldset>
     <div class="row end">
       <button type="button" id="fDel" class="danger">Delete task</button>
+      <button type="button" class="stylebtn" data-kind="task">Style…</button>
       <span class="grow"></span>
       <button type="button" id="fCancel">Cancel</button>
       <button class="primary">Save task</button>
@@ -194,6 +199,7 @@
     <p id="eErr" class="err" role="alert"></p>
     <div class="row end">
       <button type="button" id="eDel" class="danger">Delete event</button>
+      <button type="button" class="stylebtn" data-kind="event">Style…</button>
       <span class="grow"></span>
       <button type="button" id="eCancel">Cancel</button>
       <button class="primary">Save event</button>
@@ -212,6 +218,7 @@
     <p id="nErr" class="err" role="alert"></p>
     <div class="row end">
       <button type="button" id="nDel" class="danger">Delete note</button>
+      <button type="button" class="stylebtn" data-kind="note">Style…</button>
       <span class="grow"></span>
       <button type="button" id="nCancel">Cancel</button>
       <button class="primary">Save note</button>
@@ -226,6 +233,7 @@
     <label>Description<textarea id="prDesc" rows="4" placeholder="Optional"></textarea></label>
     <div class="row end">
       <button type="button" id="prDel" class="danger">Delete project</button>
+      <button type="button" class="stylebtn" data-kind="project">Style…</button>
       <span class="grow"></span>
       <button type="button" id="prCancel">Cancel</button>
       <button class="primary">Save project</button>
@@ -241,6 +249,7 @@
     <p class="hint">Use “Link…” on the portion to connect it to tasks, events, notes and other portions.</p>
     <div class="row end">
       <button type="button" id="poDel" class="danger">Delete portion</button>
+      <button type="button" class="stylebtn" data-kind="portion">Style…</button>
       <span class="grow"></span>
       <button type="button" id="poCancel">Cancel</button>
       <button class="primary">Save portion</button>
@@ -259,6 +268,32 @@
       <button class="primary">Save links</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="sxdlg">
+  <form id="sxForm">
+    <h2 id="sxHead">Style</h2>
+    <div id="sxPreview" class="sxpreview"></div>
+    <div id="sxEditor"></div>
+    <p id="sxSize" class="hint"></p>
+    <p id="sxErr" class="err" role="alert"></p>
+    <div class="row end">
+      <button type="button" id="sxClear" class="danger">Remove style</button>
+      <span class="grow"></span>
+      <button type="button" id="sxCancel">Cancel</button>
+      <button class="primary">Use this style</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="thdlg">
+  <div class="row"><h2>Appearance</h2><span class="grow"></span><button type="button" id="thClose" class="primary">Done</button></div>
+  <p class="hint">Themes are kept in this browser. Pictures you upload stay on this device too.</p>
+  <div id="thGallery"></div>
+  <div class="row"><button type="button" id="thNew">New theme</button><button type="button" id="thImport">Import…</button><input type="file" id="thFile" accept=".json,application/json" hidden></div>
+  <div id="thEditor" hidden></div>
+  <h3>Pictures on this device</h3>
+  <div id="thAssets"></div>
 </dialog>
 
 <dialog id="acdlg">
@@ -309,5 +344,6 @@
 
 <div id="toast" role="status"></div>
 <script src="app.js"></script>
+<script src="theme-ui.js"></script>
 </body>
 </html>
