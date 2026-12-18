@@ -76,6 +76,13 @@ const idOf = (o) => o.id ?? state.map[o.ref] ?? state.queue.find((q) => q.opId =
 const tgt = (item) => item.id > 0 ? { id: item.id } : state.tmpReal[item.id] ? { id: state.tmpReal[item.id] } : { ref: state.queue.find((o) => o.tmp === item.id)?.opId };
 
 function applyLocal(op) {
+  applyBasics(op);
+  if (op.op !== "delete" && op.data && "style" in op.data) { // an item's own look (colors, border, picture pointer...)
+    const id = op.op === "create" ? op.tmp : idOf(op);
+    for (const l of op.kind === "events" ? [state.events, state.evAll] : [state[op.kind]]) for (const x of l) if (x.id === id) x.style = op.data.style || undefined;
+  }
+}
+function applyBasics(op) {
   const id = op.op === "create" ? op.tmp : idOf(op), d = op.data || {}, now = new Date().toISOString();
   if (op.op === "delete") {
     state[op.kind] = state[op.kind].filter((x) => x.id !== id);
@@ -218,6 +225,7 @@ async function sync() {
       for (const o of batch) if (o.op === "create" && r.created[o.opId]) state.tmpReal[o.tmp] = r.created[o.opId];
       Object.assign(state, { tasks: r.tasks, notes: r.notes, events: r.events, projects: r.projects || [], portions: r.portions || [], evAll: r.eventsAll || [], today: r.today, now: r.now, win: [r.from, r.to], map: { ...state.map, ...r.created } });
       state.base = JSON.parse(JSON.stringify({ tasks: r.tasks, notes: r.notes, events: r.events, projects: state.projects, portions: state.portions }));
+      Theme.assets.preload(Theme.refsIn([state.tasks, state.notes, state.evAll, state.projects, state.portions])).then((any) => { if (any) render(); });
       // What was on screen under a temporary id now has its real one.
       const real = (n) => state.tmpReal[n] || n;
       if (state.openProject < 0 && state.tmpReal[state.openProject]) { state.openProject = state.tmpReal[state.openProject]; history.replaceState(null, "", "#project=" + state.openProject); }
@@ -265,14 +273,15 @@ function dueLabel(t) {
     : new Date(d + "T00:00:00Z").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
   return t.due.length > 10 ? `${l}, ${t.due.slice(11)}` : l;
 }
+const ico = (kind, s) => { const i = Theme.icon(kind, s); return i ? `<span class="ico">${esc(i)}</span>` : ""; };
 function taskHTML(t) {
   const b = bucket(t);
   const due = t.due ? `<span class="${b === "overdue" ? "late" : b === "today" ? "soon" : ""}">${esc(dueLabel(t))}</span>` : "";
   const bits = [due, t.repeat ? `<span>Repeats ${t.repeat}</span>` : "", t.priority === "low" ? "<span>Low priority</span>" : "",
     ...t.tags.map((x) => `<span>#${esc(x)}</span>`)].filter(Boolean).join("");
-  return `<article class="task ${b} p-${t.priority}${t.done ? " done" : ""}" data-id="${t.id}">
+  return `<article class="task ${b} p-${t.priority}${t.done ? " done" : ""}" data-id="${t.id}"${Theme.sx("task", t.style)}>
     <button class="check" aria-label="${t.done ? "Mark not done" : "Mark done"}">${t.done ? "✓" : ""}</button>
-    <div><div class="title">${esc(t.text)}</div>${bits ? `<div class="meta">${bits}</div>` : ""}${t.notes ? `<div class="notes">${esc(t.notes)}</div>` : ""}</div>
+    <div><div class="title">${ico("task", t.style)}${esc(t.text)}</div>${bits ? `<div class="meta">${bits}</div>` : ""}${t.notes ? `<div class="notes">${esc(t.notes)}</div>` : ""}</div>
     <button class="edit">Edit</button></article>`;
 }
 function counts(list = state.tasks) {
@@ -319,8 +328,8 @@ function evTime(e) {
 function eventHTML(e) {
   const bits = [`<span>${esc(evTime(e))}</span>`, e.location ? `<span>${esc(e.location)}</span>` : "", e.recurring ? `<span>Repeats ${e.repeat}</span>` : "",
     ...e.tags.map((x) => `<span>#${esc(x)}</span>`)].filter(Boolean).join("");
-  return `<article class="task event" data-id="${e.id}"><span class="dot"></span>
-    <div><div class="title">${esc(e.title)}</div><div class="meta">${bits}</div>${e.notes ? `<div class="notes">${esc(e.notes)}</div>` : ""}</div>
+  return `<article class="task event" data-id="${e.id}"${Theme.sx("event", e.style)}><span class="dot"></span>
+    <div><div class="title">${ico("event", e.style)}${esc(e.title)}</div><div class="meta">${bits}</div>${e.notes ? `<div class="notes">${esc(e.notes)}</div>` : ""}</div>
     <button class="edit">Edit</button></article>`;
 }
 function renderCal() {
@@ -331,8 +340,8 @@ function renderCal() {
   for (let i = 0; i < 42; i++) {
     const d = shift(from, i), ev = eventsOn(d), tk = tasksOn(d);
     const items = [
-      ...ev.map((e) => `<div class="chip-ev${e.allDay ? " allday" : ""}">${!e.allDay && e.start.slice(0, 10) === d ? esc(e.start.slice(11)) + " " : ""}${esc(e.title)}</div>`),
-      ...tk.map((t) => `<div class="chip-tk">${esc(t.text)}</div>`),
+      ...ev.map((e) => `<div class="chip-ev${e.allDay ? " allday" : ""}"${Theme.chipSx(e.style)}>${!e.allDay && e.start.slice(0, 10) === d ? esc(e.start.slice(11)) + " " : ""}${esc(e.title)}</div>`),
+      ...tk.map((t) => `<div class="chip-tk"${Theme.chipSx(t.style)}>${esc(t.text)}</div>`),
     ];
     const n = items.length;
     html += `<button class="day${d.slice(0, 7) !== mo ? " out" : ""}${d === state.today ? " today" : ""}${d === state.sel ? " sel" : ""}" data-d="${d}" aria-label="${esc(longDay(d))}, ${n} item${n === 1 ? "" : "s"}">
@@ -355,8 +364,8 @@ async function goMonth(m, sel) {
 function noteHTML(n) {
   const snip = n.body.replace(/\s+/g, " ").trim();
   const bits = [n.pinned ? "<span>Pinned</span>" : "", `<span>${esc(new Date(n.updated).toLocaleDateString())}</span>`, ...n.tags.map((x) => `<span>#${esc(x)}</span>`)].filter(Boolean).join("");
-  return `<article class="note${n.pinned ? " pinned" : ""}" data-id="${n.id}">
-    <div><div class="title">${esc(n.title)}</div><div class="meta">${bits}</div>${snip ? `<div class="snippet">${esc(snip.slice(0, 160))}${snip.length > 160 ? "…" : ""}</div>` : ""}</div>
+  return `<article class="note${n.pinned ? " pinned" : ""}" data-id="${n.id}"${Theme.sx("note", n.style)}>
+    <div><div class="title">${ico("note", n.style)}${esc(n.title)}</div><div class="meta">${bits}</div>${snip ? `<div class="snippet">${esc(snip.slice(0, 160))}${snip.length > 160 ? "…" : ""}</div>` : ""}</div>
     <button class="edit">Open</button></article>`;
 }
 function renderNotes() {
@@ -476,7 +485,7 @@ function projStats(p) {
 }
 function projectCardHTML(p) {
   const d = p.description.replace(/\s+/g, " ").trim();
-  return `<article class="note proj" data-id="${p.id}"><div><div class="title">${esc(p.name)}</div>
+  return `<article class="note proj" data-id="${p.id}"${Theme.sx("project", p.style)}><div><div class="title">${ico("project", p.style)}${esc(p.name)}</div>
     <div class="meta">${projStats(p).map((x) => `<span>${x}</span>`).join("")}</div>${d ? `<div class="snippet">${esc(d.slice(0, 160))}${d.length > 160 ? "…" : ""}</div>` : ""}</div>
     <button class="edit">Open</button></article>`;
 }
@@ -492,8 +501,8 @@ function portionHTML(s) {
   const backs = state.portions.filter((x) => x.links.includes("portion:" + s.id));
   const chips = outs.map((x) => `<span class="lchip"><button type="button" data-goto="${x.id}">→ ${nm(x)}</button><button type="button" class="lx" data-cut="portion:${x.id}" data-from="s:${s.id}" aria-label="Remove link">×</button></span>`)
     .concat(backs.map((x) => `<span class="lchip back"><button type="button" data-goto="${x.id}">← ${nm(x)}</button></span>`)).join("");
-  return `<section class="portion" id="portion-${s.id}" data-id="${s.id}">
-    <div class="row"><h3>${esc(s.name)}</h3><span class="grow"></span><button type="button" data-act="plink">Link…</button><button type="button" data-act="pedit">Edit</button></div>
+  return `<section class="portion" id="portion-${s.id}" data-id="${s.id}"${Theme.sx("portion", s.style)}>
+    <div class="row"><h3>${ico("portion", s.style)}${esc(s.name)}</h3><span class="grow"></span><button type="button" data-act="plink">Link…</button><button type="button" data-act="pedit">Edit</button></div>
     ${s.notes ? `<p class="pnotes">${esc(s.notes)}</p>` : ""}${chips ? `<div class="lchips">${chips}</div>` : ""}
     ${items || (chips ? "" : `<p class="empty small">Nothing linked yet. Use Link… to add tasks, events, notes or other portions.</p>`)}</section>`;
 }
@@ -507,7 +516,8 @@ function renderProjects() {
     $("#projects").innerHTML = l.length ? l.map(projectCardHTML).join("") : `<p class="empty">${state.projects.length ? "No projects match." : "No projects yet. A project collects tasks, events and notes in one place."}</p>`;
     return;
   }
-  $("#projName").textContent = p.name;
+  $("#projName").innerHTML = ico("project", p.style) + esc(p.name);
+  $("#projHead").setAttribute("style", Theme.cssText("project", p.style));
   $("#projDesc").textContent = p.description; $("#projDesc").hidden = !p.description;
   const direct = p.links.map((r) => itemRow(r, "p:" + p.id)).join(""), ss = portionsOf(p.id);
   $("#projBody").innerHTML = `<section class="group"><h2>In this project</h2>${direct || `<p class="empty small">No tasks, events or notes directly in the project.</p>`}</section>
@@ -516,14 +526,14 @@ function renderProjects() {
 
 // ---------- project, portion and link dialogs ----------
 function openProjectDlg(p) {
-  state.editingProject = p;
+  state.editingProject = p; loadDraft(p);
   $("#prHead").textContent = p ? "Edit project" : "New project";
   $("#prName").value = p?.name || ""; $("#prDesc").value = p?.description || "";
   $("#prDel").hidden = !p;
   $("#prdlg").showModal();
 }
 function openPortionDlg(s) {
-  state.editingPortion = s;
+  state.editingPortion = s; loadDraft(s);
   $("#poHead").textContent = s ? "Edit portion" : "New portion";
   $("#poName").value = s?.name || ""; $("#poNotes").value = s?.notes || "";
   $("#poDel").hidden = !s;
@@ -574,7 +584,7 @@ function parseQuick(s) {
 
 // ---------- task dialog ----------
 function openDialog(t, preset) {
-  state.editing = t;
+  state.editing = t; loadDraft(t);
   $("#dlgTitle").textContent = t ? "Edit task" : "New task";
   $("#fText").value = t ? t.text : $("#quickText").value;
   $("#fDate").value = t?.due ? t.due.slice(0, 10) : "";
@@ -588,13 +598,17 @@ function openDialog(t, preset) {
   $("#dlg").showModal();
 }
 
+// The look of whatever the open dialog is editing. Opening a dialog loads it, "Style…" edits it, saving writes it along with the rest.
+function loadDraft(item) { state.draft = item && item.style ? JSON.parse(JSON.stringify(item.style)) : null; state.draftDirty = false; }
+const withDraft = (body) => { if (state.draftDirty) body.style = state.draft; return body; };
+
 // ---------- event dialog ----------
 function syncEvent() {
   $("#eSTL").hidden = $("#eETL").hidden = $("#eAll").checked;
   $("#eUL").hidden = $("#eRep").value === "none";
 }
 function openEvent(e, day, preset) {
-  state.editingEvent = e;
+  state.editingEvent = e; loadDraft(e);
   $("#eHead").textContent = e ? "Edit event" : "New event";
   const s = e ? e.seriesStart : day, en = e ? e.seriesEnd : null;
   $("#eTitle").value = e ? e.title : "";
@@ -618,9 +632,9 @@ function openEvent(e, day, preset) {
 
 // ---------- note dialog ----------
 const pickSnap = () => [...document.querySelectorAll("#nPick input:checked")].map((i) => i.value).join();
-const noteSnap = () => JSON.stringify([$("#nTitle").value, $("#nBody").value, $("#nTags").value, $("#nPin").checked, pickSnap()]);
+const noteSnap = () => JSON.stringify([$("#nTitle").value, $("#nBody").value, $("#nTags").value, $("#nPin").checked, pickSnap(), state.draftDirty]);
 function openNote(n, preset) {
-  state.editingNote = n;
+  state.editingNote = n; loadDraft(n);
   $("#nHead").textContent = n ? "Edit note" : "New note";
   $("#nTitle").value = n ? n.title : "";
   $("#nBody").value = n?.body || "";
@@ -887,8 +901,8 @@ $("#fDel").onclick = () => {
 };
 $("#edit").addEventListener("submit", () => {
   const d = $("#fDate").value, tm = $("#fTime").value;
-  const body = { text: $("#fText").value, due: d ? (tm ? `${d} ${tm}` : d) : "", priority: $("#fPri").value, repeat: $("#fRep").value,
-    tags: splitTags($("#fTags").value), notes: $("#fNotes").value };
+  const body = withDraft({ text: $("#fText").value, due: d ? (tm ? `${d} ${tm}` : d) : "", priority: $("#fPri").value, repeat: $("#fRep").value,
+    tags: splitTags($("#fTags").value), notes: $("#fNotes").value });
   const t = state.editing, op = t ? { kind: "tasks", op: "update", ...tgt(t), data: body } : { kind: "tasks", op: "create", data: body };
   if (!t) $("#quickText").value = "";
   queueOp(op);
@@ -928,8 +942,8 @@ $("#eForm").addEventListener("submit", (ev) => {
   if (!all && !st) { $("#eErr").textContent = "Pick a start time, or check All day."; return; }
   const rep = $("#eRep").value, start = all ? sd : `${sd} ${st}`, end = all ? (ed && ed !== sd ? ed : "") : (et ? `${ed || sd} ${et}` : "");
   if (end && end < start) { $("#eErr").textContent = "The end can't be before the start."; return; }
-  const body = { title: $("#eTitle").value, start, end, location: $("#eLoc").value, repeat: rep, until: rep === "none" ? "" : $("#eUntil").value,
-    tags: splitTags($("#eTags").value), notes: $("#eNotes").value };
+  const body = withDraft({ title: $("#eTitle").value, start, end, location: $("#eLoc").value, repeat: rep, until: rep === "none" ? "" : $("#eUntil").value,
+    tags: splitTags($("#eTags").value), notes: $("#eNotes").value });
   const op = e ? { kind: "events", op: "update", ...tgt(e), data: body } : { kind: "events", op: "create", data: body };
   queueOp(op);
   pickSave($("#ePick"), "event:" + (e ? e.id : op.tmp));
@@ -957,7 +971,7 @@ $("#nForm").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const n = state.editingNote;
   $("#nErr").textContent = "";
-  const body = { title: $("#nTitle").value, body: $("#nBody").value, tags: splitTags($("#nTags").value), pinned: $("#nPin").checked };
+  const body = withDraft({ title: $("#nTitle").value, body: $("#nBody").value, tags: splitTags($("#nTags").value), pinned: $("#nPin").checked });
   if (!body.title.trim() && !body.body.trim()) { $("#nErr").textContent = "Write something first."; return; }
   // The stale-save guard only applies to a note the server already has, and not while a sync is mid-flight.
   if (n && n.id > 0 && !state.syncing) body.if_updated = n.updated;
@@ -1018,7 +1032,7 @@ $("#projBody").onclick = (e) => {
 $("#prCancel").onclick = () => $("#prdlg").close();
 $("#prForm").addEventListener("submit", (e) => {
   e.preventDefault();
-  const p = state.editingProject, data = { name: $("#prName").value.trim(), description: $("#prDesc").value };
+  const p = state.editingProject, data = withDraft({ name: $("#prName").value.trim(), description: $("#prDesc").value });
   if (!data.name) return;
   if (p) { queueOp({ kind: "projects", op: "update", ...tgt(p), data }); toast("Project saved"); $("#prdlg").close(); return; }
   const op = { kind: "projects", op: "create", data };
@@ -1033,7 +1047,7 @@ $("#prDel").onclick = () => {
 $("#poCancel").onclick = () => $("#podlg").close();
 $("#poForm").addEventListener("submit", (e) => {
   e.preventDefault();
-  const s = state.editingPortion, data = { name: $("#poName").value.trim(), notes: $("#poNotes").value };
+  const s = state.editingPortion, data = withDraft({ name: $("#poName").value.trim(), notes: $("#poNotes").value });
   if (!data.name) return;
   queueOp(s ? { kind: "portions", op: "update", ...tgt(s), data } : { kind: "portions", op: "create", data: { ...data, project_id: state.openProject } });
   $("#podlg").close(); toast(s ? "Portion saved" : "Portion added");
@@ -1055,6 +1069,7 @@ $("#lkForm").addEventListener("submit", (e) => {
 });
 addEventListener("popstate", routeHash);
 
+Theme.onChange(() => { if (state.today) render(); }); // a theme changed, or a picture finished loading
 // No polling: data is fetched on open and on Refresh. Pending edits are sent when the tab is hidden or closed.
 document.addEventListener("visibilitychange", () => { if (document.hidden) flushOnExit(); });
 addEventListener("pagehide", flushOnExit);
