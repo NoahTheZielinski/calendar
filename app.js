@@ -7,6 +7,7 @@ const state = {
   month: "", sel: "", editingEvent: null,
   nq: "", ntag: null, editingNote: null, noteSnap: "",
   queue: [], sent: new Set(), syncing: false, again: false, seq: 0, tmp: 0, map: {}, tmpReal: {}, win: null,
+  base: { tasks: [], notes: [], events: [] }, // the server's copy as of the last sync
 };
 
 const store = {
@@ -96,16 +97,42 @@ function applyLocal(op) {
     }
   }
 }
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const norm = (k, v) => k === "tags" ? lower(v) : ["due", "end", "repeat", "until"].includes(k) ? (v === "" || v === "none" || v == null ? null : v) : v;
+// True when an edit puts the item back exactly as the server has it, so there is nothing left to send.
+function isNoop(op) {
+  const item = state.base[op.kind].find((x) => x.id === op.id);
+  if (!item) return false;
+  const was = (k) => op.kind === "events" ? ({ start: item.seriesStart, end: item.seriesEnd }[k] ?? item[k]) : item[k];
+  return Object.entries(op.data).every(([k, v]) => k === "if_updated" || same(norm(k, v), norm(k, was(k))));
+}
 function queueOp(op) {
   const newId = () => "o" + Date.now().toString(36) + (++state.seq).toString(36) + Math.random().toString(36).slice(2, 5);
+  // Adding something and deleting it again before it ever left this browser cancels out completely.
+  if (op.op === "delete" && op.ref) {
+    const cr = state.queue.find((o) => o.opId === op.ref);
+    if (cr && !state.sent.has(cr.opId) && !cr.flushed) {
+      state.queue = state.queue.filter((o) => o.opId !== cr.opId && o.ref !== cr.opId);
+      state[op.kind] = state[op.kind].filter((x) => x.id !== cr.tmp);
+      saveQueue();
+      if (state.today) render();
+      return;
+    }
+  }
   op.opId = newId();
   if (op.op === "create") op.tmp = --state.tmp;
   const prev = op.op === "update" && state.queue.find((o) => o.op === "update" && o.kind === op.kind && tk(o) === tk(op) && !state.sent.has(o.opId));
+  let cur = op, safe = !state.syncing;
   if (prev) { // fold into the earlier unsent edit of the same item
-    if (prev.flushed) { delete prev.data.if_updated; delete op.data.if_updated; prev.flushed = false; prev.opId = op.opId; }
+    if (prev.flushed) { delete prev.data.if_updated; delete op.data.if_updated; prev.flushed = false; prev.opId = op.opId; safe = false; }
     Object.assign(prev.data, op.data);
+    cur = prev;
   } else state.queue.push(op);
-  applyLocal(op); saveQueue();
+  applyLocal(op);
+  // Changed back to how the server has it? Then there is nothing to send (not if part of it may already be on the server).
+  if (safe && cur.op === "update" && cur.id > 0 && state.queue.filter((o) => tk(o) === tk(cur)).length === 1 && isNoop(cur))
+    state.queue = state.queue.filter((o) => o !== cur);
+  saveQueue();
   if (state.today) render();
 }
 async function sync() {
@@ -120,6 +147,7 @@ async function sync() {
       state.queue = state.queue.filter((o) => !state.sent.has(o.opId));
       for (const o of batch) if (o.op === "create" && r.created[o.opId]) state.tmpReal[o.tmp] = r.created[o.opId];
       Object.assign(state, { tasks: r.tasks, notes: r.notes, events: r.events, today: r.today, now: r.now, win: [r.from, r.to], map: { ...state.map, ...r.created } });
+      state.base = JSON.parse(JSON.stringify({ tasks: r.tasks, notes: r.notes, events: r.events }));
       if (!state.month) { state.month = monthStart(state.today); state.sel = state.today; }
       for (const o of state.queue) applyLocal(o); // edits made while the request was in flight go back on top
       for (const err of r.errors) {
