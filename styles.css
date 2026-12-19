@@ -273,3 +273,52 @@ details.grp details.grp { margin-left: 8px; }
 details.shared summary { cursor: pointer; font-weight: 600; }
 details.shared .nbody { white-space: pre-wrap; margin-top: 8px; font-size: 0.95rem; }
 .meta.inline { display: inline-flex; margin: 0 0 0 6px; font-weight: 400; }
+
+/* ---- Tasks view: project blocks, then High / Normal / Low groups inside each ---- */
+.count { margin-left: auto; padding: 1px 9px; border-radius: 99px; font-size: 0.8rem; font-weight: 600; letter-spacing: 0; text-transform: none; background: color-mix(in srgb, currentColor 18%, transparent); }
+#list .psec { margin-top: 28px; }
+#list > .pgroup:first-child { margin-top: 4px; }
+.sechead { display: flex; align-items: stretch; gap: 8px; }
+.sectoggle { flex: 1; display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 14px; font-size: 1rem; font-weight: 700;
+  background: var(--ink); color: var(--bg); border-color: var(--ink); border-radius: var(--radius); }
+.sectoggle .sectitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sectoggle .caret { display: inline-block; transition: transform 0.15s; }
+.psec.off .caret { transform: rotate(-90deg); }
+.psec.proj .sectoggle { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.psec.donesec .sectoggle { background: transparent; color: var(--mute); border: 1px dashed var(--mute); font-weight: 600; }
+.secopen { flex: none; padding: 0 14px; font-size: 0.85rem; white-space: nowrap; }
+.pgroup { --pc: var(--accent); margin-top: 18px; }
+.pgroup.high { --pc: var(--late); }
+.pgroup.low { --pc: var(--mute); }
+.pgroup h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 0 0 5px; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--pc); border-bottom: 2px solid var(--pc); }
+.pgroup h3 .count { margin-left: 4px; }
+.pgroup .pdot { width: 10px; height: 10px; border-radius: 50%; background: var(--pc); }
+.pgroup.low .pdot { background: transparent; border: 2px solid var(--pc); }
+#list .pgroup .task { border-left-color: var(--stripe-c, var(--pc)); }
+#list .pgroup .task .title::before { content: none; }
+#list .pgroup.high .task { background-color: var(--c-bg, color-mix(in srgb, var(--late) 7%, var(--card))); }
+#list .pgroup.low .task { opacity: 0.9; }
+#list .psec.donesec .task { margin-top: 8px; }
+
+/* ---- Lists ---- */
+.lcard .lbar { height: 6px; margin-top: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.lcard .lbar i { display: block; height: 100%; background: var(--ok); }
+#listDetail > .row { margin-bottom: 10px; }
+#listHead { margin: 6px 0 14px; }
+#listName { margin: 0 0 2px; font-size: 1.5rem; }
+#listHead .pdesc { margin: 0; }
+#lQuick { margin-bottom: 8px; }
+#lQuick input { margin: 0; }
+.litem { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; padding: 9px 12px; margin-bottom: 6px;
+  background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: var(--radius); }
+.litem.hi { border-left-color: var(--late); }
+.litem .title { font-size: 1.02rem; }
+.litem.done .title { text-decoration: line-through; color: var(--mute); }
+.litem.done .check { background: var(--ok); border-color: var(--ok); color: #fff; }
+.litem .meta { margin-top: 1px; }
+.litem .edit { padding: 4px 10px; font-size: 0.85rem; }
+.litem .lrm { padding: 0 9px; font-size: 1.15rem; line-height: 1.3; color: var(--mute); background: none; border-color: transparent; }
+.lsub { display: flex; align-items: center; gap: 8px; margin: 20px 0 8px; font-size: 0.85rem; font-weight: 600; color: var(--mute); }
+.lsub .count { margin-left: 0; }
+@media (max-width: 520px) { .secopen { display: none; } }
+#list .pgroup .lowpri { display: none; } /* the group header already says it */
