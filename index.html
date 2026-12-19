@@ -78,6 +78,7 @@
     <button data-view="tasks" aria-pressed="true">Tasks</button>
     <button data-view="cal" aria-pressed="false">Calendar</button>
     <button data-view="notes" aria-pressed="false">Notes</button>
+    <button data-view="lists" aria-pressed="false">Lists</button>
     <button data-view="projects" aria-pressed="false">Projects</button>
   </nav>
 
@@ -88,7 +89,7 @@
       <button type="button" id="moreBtn">Details</button>
     </form>
     <nav id="chips" aria-label="Filter"></nav>
-    <div class="row filters"><input id="search" type="search" placeholder="Search tasks"><select class="scope" data-view="tasks" aria-label="Filter by project" hidden></select><div id="tags"></div></div>
+    <div class="row filters"><input id="search" type="search" placeholder="Search tasks"><select class="scope" data-view="tasks" aria-label="Filter by project" hidden></select><button type="button" id="showListed" class="tagbtn" aria-pressed="false" hidden></button><div id="tags"></div></div>
     <div id="list"></div>
   </section>
 
@@ -121,6 +122,34 @@
     </div>
     <div id="noteTags"></div>
     <div id="notes"></div>
+  </section>
+
+  <section id="view-lists" hidden>
+    <div id="listsWrap">
+      <div class="row">
+        <input id="listSearch" type="search" placeholder="Search lists" class="grow">
+        <button id="newList" class="primary">New list</button>
+      </div>
+      <div id="lists"></div>
+    </div>
+    <div id="listDetail" hidden>
+      <div class="row">
+        <button id="listBack">‹ Lists</button>
+        <span class="grow"></span>
+        <button id="listEdit">Edit list</button>
+      </div>
+      <div id="listHead"><h2 id="listName"></h2>
+      <p id="listDesc" class="pdesc"></p></div>
+      <form id="lQuick" class="row">
+        <input id="lQuickText" class="grow" placeholder="Add an item" autocomplete="off">
+        <button class="primary">Add</button>
+      </form>
+      <div class="row ptools">
+        <button id="lLink">Add existing tasks…</button>
+        <button id="lClear" class="danger" hidden>Clear checked</button>
+      </div>
+      <div id="listBody"></div>
+    </div>
   </section>
 
   <section id="view-projects" hidden>
@@ -168,6 +197,7 @@
     <label>Notes<textarea id="fNotes" rows="3"></textarea></label>
     <label>Who can see this<select id="fVis"><option value="private">Only me</option><option value="friends">My friends</option><option value="public">Anyone (public link)</option></select></label>
     <fieldset class="projpick" id="fPick" hidden><legend>Projects</legend><div class="picks"></div></fieldset>
+    <fieldset class="projpick" id="fListPick" hidden><legend>Lists (tasks in a list stay out of the main task view)</legend><div class="picks"></div></fieldset>
     <div class="row end">
       <button type="button" id="fDel" class="danger">Delete task</button>
       <button type="button" class="stylebtn" data-kind="task">Style…</button>
@@ -226,6 +256,21 @@
       <span class="grow"></span>
       <button type="button" id="nCancel">Cancel</button>
       <button class="primary">Save note</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="lidlg">
+  <form id="liForm">
+    <h2 id="liHead"></h2>
+    <label>Name<input id="liName" maxlength="120" required placeholder="Groceries"></label>
+    <label>Description<textarea id="liDesc" rows="3" placeholder="Optional"></textarea></label>
+    <p class="hint">A list is a set of tasks. Tasks on a list stay out of your main task view.</p>
+    <div class="row end">
+      <button type="button" id="liDel" class="danger">Delete list</button>
+      <span class="grow"></span>
+      <button type="button" id="liCancel">Cancel</button>
+      <button class="primary">Save list</button>
     </div>
   </form>
 </dialog>
