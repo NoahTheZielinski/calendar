@@ -322,3 +322,39 @@ details.shared .nbody { white-space: pre-wrap; margin-top: 8px; font-size: 0.95r
 .lsub .count { margin-left: 0; }
 @media (max-width: 520px) { .secopen { display: none; } }
 #list .pgroup .lowpri { display: none; } /* the group header already says it */
+
+/* ---- Hooks ---- */
+#tabs { flex-wrap: wrap; }
+#tabs button { padding: 9px 8px; min-width: 70px; }
+.hcard.off { opacity: 0.6; }
+.late { color: var(--late); }
+.hsec { margin: 16px 0; padding: 10px 14px 14px; border: 1px solid var(--line); border-radius: var(--radius); }
+.hsec legend { padding: 0 6px; font-weight: 700; }
+.hsec legend small { font-weight: 400; color: var(--mute); }
+.hsec label { display: block; margin-top: 8px; }
+.hsec label.inline { display: inline-flex; align-items: center; gap: 4px; margin: 0 8px 0 0; }
+.hsec textarea, .hsec select, .hsec input:not([type="checkbox"]) { width: 100%; box-sizing: border-box; }
+.hsec .row input.grow { width: auto; }
+.hsec .row select { width: auto; }
+.hsec .row input.vn { width: 9em; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fchips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 220px; margin-top: 8px; overflow: auto; }
+.fchip { display: inline-flex; align-items: baseline; gap: 6px; padding: 3px 10px; font-size: 0.82rem; border-radius: 99px; }
+.fchip i { font-style: normal; font-size: 0.72rem; color: var(--mute); }
+.fchip span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); }
+.vrow, .rrow { flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.arow { padding: 10px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: var(--radius); }
+.arow .args { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 10px; }
+.arow textarea { resize: vertical; }
+.hurl { display: flex; align-items: center; gap: 8px; padding: 8px 10px; word-break: break-all; background: var(--card); border: 1px dashed var(--accent); border-radius: var(--radius); }
+.days { margin-top: 6px; }
+.trace { margin: 6px 0; padding: 0; list-style: none; }
+.trace li { padding: 3px 0; }
+.trace .ok { color: var(--ok); }
+.trace .bad { color: var(--late); }
+.trace li small, .trace li code { color: var(--mute); font-size: 0.8rem; word-break: break-all; }
+.hrun summary { padding: 6px 0; cursor: pointer; }
+.hrun .badge { padding: 1px 8px; border-radius: 99px; font-size: 0.75rem; background: var(--line); }
+.hrun.ok .badge { background: var(--ok); color: #fff; }
+.hrun.error .badge { background: var(--late); color: #fff; }
+@media (max-width: 520px) { .grid2 { grid-template-columns: 1fr; } }
