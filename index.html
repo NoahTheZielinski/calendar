@@ -80,6 +80,7 @@
     <button data-view="notes" aria-pressed="false">Notes</button>
     <button data-view="lists" aria-pressed="false">Lists</button>
     <button data-view="projects" aria-pressed="false">Projects</button>
+    <button data-view="hooks" aria-pressed="false">Hooks</button>
   </nav>
 
   <section id="view-tasks">
@@ -122,6 +123,35 @@
     </div>
     <div id="noteTags"></div>
     <div id="notes"></div>
+  </section>
+
+  <section id="view-hooks" hidden>
+    <div id="hooksWrap">
+      <div class="row"><p class="hint grow">A hook watches something (an inbox, a webhook, a clock) and, when the data matches your conditions, performs any action the server offers.</p>
+        <button id="newHook" class="primary">New hook</button></div>
+      <div id="hooks"></div>
+    </div>
+    <div id="hookEdit" hidden>
+      <div class="row"><button id="hBack">‹ Hooks</button><span class="grow"></span><button id="hDelete" class="danger" hidden>Delete hook</button></div>
+      <div class="row"><input id="hName" class="grow" placeholder="Name, e.g. Mail from my boss" maxlength="120"><label class="inline"><input type="checkbox" id="hEnabled" checked> On</label></div>
+      <fieldset class="hsec"><legend>1 · Where the data comes from</legend>
+        <select id="hType"><option value="webhook">Webhook: something sends it to a secret URL</option><option value="poll">Poll: check an API (Gmail, Outlook, any JSON API) on a timer</option><option value="schedule">Schedule: a clock</option></select>
+        <div id="hTrig"></div></fieldset>
+      <fieldset class="hsec"><legend>2 · Structure of the data</legend>
+        <p class="hint">These are the fields in the data this hook receives. Click one to put it in the box you last clicked.</p>
+        <div class="row" id="hFieldTools"></div>
+        <div id="hFields" class="fchips"></div>
+        <details id="hPaste"><summary>Paste a sample instead</summary><textarea id="hPasteText" rows="5" placeholder='{"from":{"email":"a@b.com"},"subject":"Hi"}'></textarea><button type="button" id="hPasteUse">Use this sample</button></details></fieldset>
+      <fieldset class="hsec"><legend>3 · Variables <small>(optional names for fields)</small></legend><div id="hVars"></div><button type="button" id="hAddVar">Add variable</button></fieldset>
+      <fieldset class="hsec"><legend>4 · Only when…</legend>
+        <div class="row"><label class="inline">Run when <select id="hMatch"><option value="all">all</option><option value="any">any</option></select> of these are true</label></div>
+        <div id="hRules"></div><button type="button" id="hAddRule">Add condition</button></fieldset>
+      <fieldset class="hsec"><legend>5 · Do this</legend><div id="hActs"></div><button type="button" id="hAddAct">Add action</button>
+        <p class="hint">Use <code>{{field}}</code> or <code>{{variable}}</code> in any text box to insert data. <code>{{$date}}</code>, <code>{{$time}}</code>, <code>{{$now}}</code> are always available.</p></fieldset>
+      <div class="row"><button id="hSave" class="primary">Save hook</button><button id="hTest">Test with sample (nothing runs)</button><label class="inline"><input type="checkbox" id="hReal"> Really perform the actions</label><span class="grow"></span><button id="hRunNow" hidden>Check now</button></div>
+      <div id="hTrace"></div>
+      <h3 class="lsub" id="hRunsHead" hidden>Recent activity</h3><div id="hRuns"></div>
+    </div>
   </section>
 
   <section id="view-lists" hidden>
@@ -409,5 +439,6 @@
 <div id="toast" role="status"></div>
 <script src="app.js"></script>
 <script src="theme-ui.js"></script>
+<datalist id="hPathList"></datalist>
 </body>
 </html>
