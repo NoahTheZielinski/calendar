@@ -433,12 +433,13 @@ function render() {
   if (evToday) bits.push(`${evToday} event${evToday === 1 ? "" : "s"} today`);
   $("#summary").innerHTML = bits.length ? bits.join(", ") : `${c.open} open, nothing due today`;
   document.querySelectorAll("#tabs button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === state.view)));
-  for (const v of ["tasks", "cal", "notes", "lists", "projects"]) $("#view-" + v).hidden = state.view !== v;
+  for (const v of ["tasks", "cal", "notes", "lists", "projects", "hooks"]) $("#view-" + v).hidden = state.view !== v;
   renderScopes();
   if (state.view === "tasks") renderTasks();
   else if (state.view === "cal") renderCal();
   else if (state.view === "notes") renderNotes();
   else if (state.view === "lists") renderLists();
+  else if (state.view === "hooks") renderHooks();
   else renderProjects();
 }
 
@@ -801,12 +802,13 @@ function enterApp(me) {
 // Puts a profile on screen with a clean slate: its own data, its own unsent edits.
 function activateProfile(id) {
   state.profile = id; store.set(KEY_PROFILE, String(id));
-  Object.assign(state, { tasks: [], events: [], notes: [], projects: [], portions: [], lists: [], openList: null, showListed: false, collapsed: new Set(), evAll: [], today: "", now: "", month: "", sel: "", win: null, map: {}, tmpReal: {}, sent: new Set(),
+  Object.assign(state, { tasks: [], events: [], notes: [], projects: [], portions: [], lists: [], openList: null, showListed: false, collapsed: new Set(), hooks: [], hooksLoaded: false, evAll: [], today: "", now: "", month: "", sel: "", win: null, map: {}, tmpReal: {}, sent: new Set(),
     tag: null, q: "", nq: "", ntag: null, scope: { tasks: "", cal: "", notes: "" }, base: { tasks: [], notes: [], events: [], projects: [], portions: [], lists: [] } });
+  H = null; // a hook being edited belongs to the old profile
   state.friends = null; state.viewing = null; updateFriendBadge();
   state.queue = readQueue(qkey());
   state.tmp = Math.min(0, ...state.queue.map((o) => o.tmp || 0));
-  for (const x of ["#list", "#cal", "#dayEvents", "#dayTasks", "#notes", "#projects", "#projBody", "#lists", "#listBody", "#date"]) $(x).textContent = "";
+  for (const x of ["#list", "#cal", "#dayEvents", "#dayTasks", "#notes", "#projects", "#projBody", "#lists", "#listBody", "#hooks", "#date"]) $(x).textContent = "";
   $("#summary").textContent = "Loading…"; $("#search").value = ""; $("#noteSearch").value = "";
 }
 function renderProfiles() {
@@ -1255,6 +1257,255 @@ $("#lkForm").addEventListener("submit", (e) => {
   if (c && (link_add.length || link_remove.length)) queueOp({ kind: containerKind(target), op: "update", ...tgt(c), data: { link_add, link_remove } });
   $("#lkdlg").close();
 });
+// ---------- hooks ----------
+// A hook = trigger + conditions on the data + actions. The server owns all of it; this tab edits it (online only, no offline queue).
+// H is the hook being edited. Rows are re-drawn when added or removed; collectH() always reads what is typed into the page first.
+let H = null;
+const HOOK_PRESETS = {
+  gmail: { label: "Gmail: new mail in the inbox", url: "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=25&labelIds=INBOX", items: "messages", id: "id",
+    detail_url: "https://gmail.googleapis.com/gmail/v1/users/me/messages/{{id}}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    token_url: "https://oauth2.googleapis.com/token", scope: "", vars: { from: "payload.headers[name=From].value", subject: "payload.headers[name=Subject].value" },
+    help: "Gmail needs an OAuth client (Google Cloud console, Gmail API, scope gmail.readonly) and a refresh token for your account. Google's OAuth Playground can mint one." },
+  outlook: { label: "Outlook / Microsoft 365: new mail in the inbox", url: "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$top=25&$orderby=receivedDateTime%20desc&$select=id,subject,from,receivedDateTime,bodyPreview",
+    items: "value", id: "id", detail_url: "", token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token", scope: "https://graph.microsoft.com/Mail.Read offline_access",
+    vars: { from: "from.emailAddress.address", subject: "subject" }, help: "Outlook needs an Azure app registration (Mail.Read, offline_access) and a refresh token for your account." },
+};
+const blankHook = () => ({ id: null, name: "", enabled: true, type: "webhook", trig: { every_minutes: 5, method: "GET" }, authMode: "none", auth: {}, savedAuth: null, vars: [], match: "all", rules: [], acts: [], sample: null, fields: [], sampleDirty: false, newUrl: null, hint: null });
+const fval = (id) => ($("#" + id) ? $("#" + id).value.trim() : "");
+const opLabels = { equals: "is", not_equals: "is not", contains: "contains", not_contains: "doesn't contain", starts_with: "starts with", ends_with: "ends with", matches: "matches pattern", gt: ">", gte: "≥", lt: "<", lte: "≤", exists: "is present", not_exists: "is missing", in: "is one of (a, b, c)" };
+const tsum = (h) => h.trigger.type === "webhook" ? "Webhook" : h.trigger.type === "schedule" ? (h.trigger.at ? `Daily at ${h.trigger.at}` : `Every ${h.trigger.every_minutes} min`) : `Polls ${(() => { try { return new URL(h.trigger.url).hostname; } catch { return "an API"; } })()} every ${h.trigger.every_minutes} min`;
+async function loadHooks() {
+  try { const r = await api("/api/hooks"); state.hooks = r.hooks; state.encryption = r.encryption; state.tools = state.tools || (await api("/api/tools")).tools; }
+  catch (e) { if (e.message !== "unauthorized") toast("Couldn't load hooks: " + e.message); }
+  state.hooksLoaded = true; render();
+}
+function renderHooks() {
+  if (!state.hooksLoaded) { $("#hooks").innerHTML = '<p class="empty">Loading…</p>'; loadHooks(); return; }
+  $("#hooksWrap").hidden = !!H; $("#hookEdit").hidden = !H;
+  if (H) return;
+  $("#hooks").innerHTML = state.hooks.length ? state.hooks.map((h) => `<article class="note proj hcard${h.enabled ? "" : " off"}" data-id="${h.id}"><div><div class="title">${esc(h.name)}</div>
+    <div class="meta"><span>${esc(tsum(h))}</span><span>${h.actions.length} action${h.actions.length === 1 ? "" : "s"}</span><span>${h.enabled ? "on" : "off"}</span></div>
+    ${h.last_status ? `<div class="snippet ${/^error/.test(h.last_status) ? "late" : ""}">${esc(h.last_status)}</div>` : ""}</div><button class="edit">Edit</button></article>`).join("")
+    : '<p class="empty">No hooks yet. Try: when mail arrives from your boss, add a high-priority task.</p>';
+}
+async function openHook(id) {
+  H = blankHook();
+  if (id) {
+    const r = await api("/api/hooks/" + id), h = r.hook, t = h.trigger;
+    Object.assign(H, { id, name: h.name, enabled: h.enabled, type: t.type, trig: t, savedAuth: t.auth || null, authMode: t.auth && (t.auth.headers.length || t.auth.oauth) ? "keep" : "none",
+      vars: Object.entries(h.vars), match: h.conditions.match, rules: h.conditions.rules, acts: h.actions.map((a) => ({ tool: a.tool, args: a.args })), hint: h.webhook_hint });
+    try { const sc = await api(`/api/hooks/${id}/schema`); H.sample = sc.sample; H.fields = sc.fields; } catch { /* no sample yet */ }
+  } else H.acts = [{ tool: "add_task", args: {} }];
+  paintHook(); renderHooks();
+}
+function closeHook() { H = null; $("#hTrace").innerHTML = ""; renderHooks(); }
+function paintHook() {
+  $("#hName").value = H.name; $("#hEnabled").checked = H.enabled; $("#hType").value = H.type; $("#hMatch").value = H.match;
+  $("#hDelete").hidden = !H.id; $("#hRunNow").hidden = !H.id || H.type === "webhook"; $("#hReal").checked = false; $("#hReal").parentElement.hidden = !H.id;
+  paintTrig(); paintFields(); paintVars(); paintRules(); paintActs(); $("#hTrace").innerHTML = ""; paintRuns();
+}
+const inp = (id, label, v = "", ph = "", extra = "") => `<label>${label}<input id="${id}" value="${esc(v)}" placeholder="${esc(ph)}" ${extra}></label>`;
+function paintTrig() {
+  const t = H.trig, el = $("#hTrig");
+  if (H.type === "webhook") {
+    el.innerHTML = `<p class="hint">You get a secret address. Anything that can POST JSON to it (Gmail or Outlook push through a relay, Zapier, GitHub, IFTTT, your own scripts) triggers this hook. Query parameters appear as <code>_query.name</code>.</p>
+      ${H.newUrl ? `<div class="hurl"><code>${esc(H.newUrl)}</code><button type="button" id="hCopy">Copy</button></div><p class="hint">Copy it now: it is shown only once.</p>` : H.id ? `<p class="hint">Address ends in <code>${esc(H.hint || "")}</code>. <button type="button" id="hRotate">Make a new address</button> (the old one stops working)</p>` : '<p class="hint">The address is shown after you save.</p>'}`;
+  } else if (H.type === "schedule") {
+    const at = !!t.at;
+    el.innerHTML = `<label>Run <select id="tMode"><option value="every"${at ? "" : " selected"}>every N minutes</option><option value="at"${at ? " selected" : ""}>daily at a time</option></select></label>
+      <div id="tEveryBox"${at ? " hidden" : ""}>${inp("tEvery", "Minutes", t.every_minutes ?? 60, "", 'type="number" min="1" max="1440"')}</div>
+      <div id="tAtBox"${at ? "" : " hidden"}>${inp("tAt", "Time (your timezone)", t.at ?? "07:30", "", 'type="time"')}<div class="days">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d, i) => `<label class="inline"><input type="checkbox" class="tDay" value="${i}"${(t.days || []).includes(i) ? " checked" : ""}> ${d}</label>`).join("")}</div><p class="hint">No days ticked means every day.</p></div>`;
+  } else {
+    const su = H.savedAuth;
+    el.innerHTML = `<label>Start from <select id="tPreset"><option value="">Any JSON API</option>${Object.entries(HOOK_PRESETS).map(([k, p]) => `<option value="${k}">${esc(p.label)}</option>`).join("")}</select></label>
+      <p class="hint" id="tHelp"></p>
+      ${inp("tUrl", "Address to check (https)", t.url ?? "", "https://api.example.com/messages")}
+      <div class="grid2"><label>Method<select id="tMethod"><option${t.method === "POST" ? "" : " selected"}>GET</option><option${t.method === "POST" ? " selected" : ""}>POST</option></select></label>${inp("tEvery", "Check every (minutes)", t.every_minutes ?? 5, "", 'type="number" min="1" max="1440"')}</div>
+      <div class="grid2">${inp("tItems", "Where the list of items is", t.items ?? "", "messages  (blank = the whole answer)")}${inp("tId", "Field that identifies an item", t.id ?? "", "id")}</div>
+      ${inp("tDetail", "Address for each item's details (optional)", t.detail_url ?? "", "https://…/messages/{{id}}")}
+      <label>Extra headers (one per line, Name: value; no passwords here)<textarea id="tHeaders" rows="2">${esc(Object.entries(t.headers || {}).map(([k, v]) => `${k}: ${v}`).join("\n"))}</textarea></label>
+      <label>Body (POST only)<textarea id="tBody" rows="2">${esc(t.body || "")}</textarea></label>
+      <label>Credentials <select id="tAuth">${su && (su.headers.length || su.oauth) ? `<option value="keep">Keep saved (${esc([...su.headers, su.oauth ? "OAuth " + su.oauth.client_id : ""].filter(Boolean).join(", "))})</option>` : ""}<option value="none">None</option><option value="header">A header (API key / token)</option><option value="oauth">OAuth 2 (refresh token)</option></select></label>
+      <div id="tAuthBox"></div>${state.encryption ? "" : '<p class="hint late">Saving credentials needs a HOOK_KEY secret on the Worker (wrangler secret put HOOK_KEY). You can still try them with "Fetch sample".</p>'}
+      <p class="hint">The first check only notes what is already there. After that, each new item runs the hook once.</p>`;
+    $("#tAuth").value = H.authMode; paintAuth();
+  }
+}
+function paintAuth() {
+  const m = $("#tAuth").value, a = H.auth, hm = ["Name", "Value"], o = a.oauth || {};
+  H.authMode = m;
+  $("#tAuthBox").innerHTML = m === "header" ? `<div class="grid2">${inp("aHName", "Header name", a.hname ?? "Authorization")}<label>Header value<input id="aHValue" type="password" autocomplete="off" value="${esc(a.hvalue ?? "")}" placeholder="Bearer …"></label></div>`
+    : m === "oauth" ? `${inp("oToken", "Token address", o.token_url ?? "", "https://…/token")}<div class="grid2">${inp("oClient", "Client id", o.client_id ?? "")}<label>Client secret<input id="oSecret" type="password" autocomplete="off" value="${esc(o.client_secret ?? "")}"></label></div>
+      <label>Refresh token<input id="oRefresh" type="password" autocomplete="off" value="${esc(o.refresh_token ?? "")}"></label>${inp("oScope", "Scope (if the provider needs it)", o.scope ?? "")}` : "";
+}
+function collectTrig() {
+  if (H.type === "webhook") return { type: "webhook" };
+  if (H.type === "schedule") return $("#tMode").value === "at" ? { type: "schedule", at: fval("tAt"), days: [...document.querySelectorAll(".tDay:checked")].map((x) => Number(x.value)) } : { type: "schedule", every_minutes: Number(fval("tEvery")) || 60 };
+  const headers = {};
+  for (const line of $("#tHeaders").value.split("\n")) { const i = line.indexOf(":"); if (i > 0) headers[line.slice(0, i).trim()] = line.slice(i + 1).trim(); }
+  return { type: "poll", url: fval("tUrl"), method: $("#tMethod").value, every_minutes: Number(fval("tEvery")) || 5, items: fval("tItems"), id: fval("tId"), detail_url: fval("tDetail"), headers, body: $("#tBody").value.trim() };
+}
+// What to send for the credentials: undefined = leave as saved.
+function collectAuth() {
+  if (H.type !== "poll") return undefined;
+  const m = $("#tAuth").value, old = H.savedAuth?.headers || [], clear = Object.fromEntries(old.map((n) => [n, null]));
+  if (m === "keep") return undefined;
+  if (m === "none") return { headers: clear, oauth: null };
+  if (m === "header") { const n = fval("aHName"), v = $("#aHValue").value; return { headers: { ...clear, ...(n && v ? { [n]: v } : {}) }, oauth: null }; }
+  return { headers: clear, oauth: { token_url: fval("oToken"), client_id: fval("oClient"), client_secret: $("#oSecret").value, refresh_token: $("#oRefresh").value, scope: fval("oScope") } };
+}
+function collectH() {
+  H.name = fval("hName"); H.enabled = $("#hEnabled").checked; H.match = $("#hMatch").value;
+  H.trig = collectTrig();
+  if (H.type === "poll") {
+    const m = $("#tAuth").value; H.authMode = m;
+    H.auth = m === "header" ? { hname: fval("aHName"), hvalue: $("#aHValue").value } : m === "oauth" ? { oauth: { token_url: fval("oToken"), client_id: fval("oClient"), client_secret: $("#oSecret").value, refresh_token: $("#oRefresh").value, scope: fval("oScope") } } : {};
+  }
+  H.vars = [...document.querySelectorAll(".vrow")].map((r) => [r.querySelector(".vn").value.trim(), r.querySelector(".vp").value.trim()]).filter(([n, p]) => n || p);
+  H.rules = [...document.querySelectorAll(".rrow")].map((r) => { const op = r.querySelector(".ro").value; return { path: r.querySelector(".rp").value.trim(), op, value: r.querySelector(".rv").value, ...(r.querySelector(".rc").checked ? { case_sensitive: true } : {}) }; });
+  H.acts = [...document.querySelectorAll(".arow")].map((r) => ({ tool: r.querySelector(".at").value, args: collectArgs(r) }));
+}
+function collectArgs(row) {
+  const args = {}, tool = state.tools.find((t) => t.name === row.querySelector(".at").value);
+  for (const el of row.querySelectorAll("[data-arg]")) {
+    const k = el.dataset.arg, v = el.value.trim(), def = tool?.inputSchema.properties[k] || {};
+    if (v === "") continue;
+    if (def.type === "boolean" && /^(true|false)$/.test(v)) args[k] = v === "true";
+    else if ((def.type === "integer" || def.type === "number") && /^-?\d+(\.\d+)?$/.test(v)) args[k] = Number(v);
+    else if (def.type === "array" || def.type === "object") { if (v.startsWith("{{")) args[k] = v; else try { args[k] = JSON.parse(v); } catch { throw new Error(`"${k}" must be valid JSON, like ["task:5"]`); } }
+    else args[k] = v;
+  }
+  return args;
+}
+const hookBody = () => { collectH(); return { name: H.name, enabled: H.enabled, trigger: H.trig, vars: Object.fromEntries(H.vars.filter(([n]) => n)), conditions: { match: H.match, rules: H.rules.filter((r) => r.path) }, actions: H.acts }; };
+
+// ---- structure of the data
+const varNames = () => H.vars.map(([n]) => n).filter(Boolean);
+function paintFields() {
+  const f = H.fields;
+  $("#hFieldTools").innerHTML = (H.type === "poll" ? '<button type="button" id="hFetch">Fetch a sample now</button>' : H.type === "webhook" ? (H.id ? '<button type="button" id="hReload">Use the last request received</button>' : "") : "") + (H.type === "schedule" ? "" : "");
+  $("#hFields").innerHTML = f.length ? f.map((x) => `<button type="button" class="fchip" data-path="${esc(x.path)}" title="${esc(x.type)}${x.example !== undefined ? ": " + esc(String(x.example)) : ""}"><b>${esc(x.path)}</b><i>${esc(x.type)}</i>${x.example !== undefined && x.example !== "" ? `<span>${esc(String(x.example).slice(0, 40))}</span>` : ""}</button>`).join("")
+    : `<p class="empty small">${H.type === "webhook" ? "No data yet. Save the hook, send it a test request, then come back here. Or paste a sample below." : H.type === "poll" ? "Fill in the address and press “Fetch a sample now”." : "Nothing to show."}</p>`;
+  if (H.type === "schedule" && !f.length) { H.sample = { now: "2026-01-01T08:00:00Z", date: "2026-01-01", time: "08:00", hour: 8, minute: 0, weekday: 4 }; H.fields = flattenClient(H.sample); return paintFields(); }
+  $("#hPathList").innerHTML = [...f.map((x) => x.path), ...varNames()].map((p) => `<option value="${esc(p)}">`).join("");
+}
+const flattenClient = (o) => Object.entries(o).map(([k, v]) => ({ path: k, type: typeof v, example: v }));
+function useSample(r) { H.sample = r.sample; H.fields = r.fields || []; H.sampleDirty = true; paintFields(); }
+let lastBox = null;
+document.addEventListener("focusin", (e) => { if (H && e.target.matches && e.target.matches(".rp, .vp, .rv, [data-arg], #tItems, #tId")) lastBox = e.target; });
+function pickField(path) {
+  const el = lastBox;
+  if (!el || !document.body.contains(el)) { toast("Click the box you want first, then pick a field"); return; }
+  if (el.matches(".rp, .vp, #tItems, #tId")) el.value = path;
+  else { const ins = `{{${path}}}`, s = el.selectionStart ?? el.value.length, e2 = el.selectionEnd ?? s; el.value = el.value.slice(0, s) + ins + el.value.slice(e2); el.focus(); el.setSelectionRange(s + ins.length, s + ins.length); }
+}
+// ---- variables, conditions, actions
+function paintVars() { $("#hVars").innerHTML = H.vars.map(([n, p]) => `<div class="vrow row"><input class="vn" value="${esc(n)}" placeholder="name, e.g. sender" aria-label="Variable name"><span>=</span><input class="vp grow" list="hPathList" value="${esc(p)}" placeholder="field, e.g. from.email" aria-label="Field"><button type="button" class="lrm rmrow" title="Remove">×</button></div>`).join("") || '<p class="hint">Variables are short names for long field paths, so conditions and actions stay readable.</p>'; }
+function paintRules() {
+  $("#hRules").innerHTML = H.rules.map((r) => `<div class="rrow row"><input class="rp grow" list="hPathList" value="${esc(r.path)}" placeholder="field or variable" aria-label="Field">
+    <select class="ro" aria-label="Test">${Object.entries(opLabels).map(([k, l]) => `<option value="${k}"${r.op === k ? " selected" : ""}>${l}</option>`).join("")}</select>
+    <input class="rv grow" value="${esc(Array.isArray(r.value) ? r.value.join(", ") : r.value ?? "")}" placeholder="value"${["exists", "not_exists"].includes(r.op) ? " hidden" : ""} aria-label="Value">
+    <label class="inline" title="Match capital letters exactly"><input type="checkbox" class="rc"${r.case_sensitive ? " checked" : ""}> Aa</label><button type="button" class="lrm rmrow" title="Remove">×</button></div>`).join("") || '<p class="hint">No conditions: the actions run for everything this hook receives.</p>';
+}
+function argInput(k, def, req, v) {
+  const label = `${esc(k)}${req ? " *" : ""}`, tip = esc(def.description || ""), val = v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+  if (def.enum) return `<label title="${tip}">${label}<select data-arg="${esc(k)}"><option value=""></option>${def.enum.map((e) => `<option${val === e ? " selected" : ""}>${esc(e)}</option>`).join("")}</select></label>`;
+  if (def.type === "boolean") return `<label title="${tip}">${label}<select data-arg="${esc(k)}"><option value=""></option><option${val === "true" ? " selected" : ""}>true</option><option${val === "false" ? " selected" : ""}>false</option></select></label>`;
+  if (def.type === "array" || def.type === "object") return `<label title="${tip}">${label} <small>(JSON)</small><textarea data-arg="${esc(k)}" rows="1" placeholder='${esc(def.type === "array" ? '["task:5"]' : "{}")}'>${esc(val)}</textarea></label>`;
+  return `<label title="${tip}">${label}<input data-arg="${esc(k)}" value="${esc(val)}" placeholder="${tip.slice(0, 60)}"></label>`;
+}
+function paintActs() {
+  $("#hActs").innerHTML = H.acts.map((a, i) => {
+    const tool = state.tools.find((t) => t.name === a.tool) || state.tools[0], req = new Set(tool.inputSchema.required || []);
+    return `<div class="arow" data-i="${i}"><div class="row"><select class="at grow" aria-label="Action">${state.tools.map((t) => `<option value="${t.name}"${t.name === tool.name ? " selected" : ""}>${esc(t.name)}</option>`).join("")}</select><button type="button" class="lrm rmrow" title="Remove">×</button></div>
+      <p class="hint">${esc(tool.description)}</p><div class="args">${Object.entries(tool.inputSchema.properties || {}).map(([k, def]) => argInput(k, def, req.has(k), a.args[k])).join("")}</div></div>`;
+  }).join("") || '<p class="hint">No actions yet: the hook will only log what it sees.</p>';
+}
+function renderTrace(t, title) {
+  const rows = (t.rules || []).map((r) => `<li class="${r.pass ? "ok" : "bad"}">${r.pass ? "✓" : "✗"} <b>${esc(r.path)}</b> ${esc(opLabels[r.op] || r.op)} ${["exists", "not_exists"].includes(r.op) ? "" : `“${esc(Array.isArray(r.value) ? r.value.join(", ") : r.value)}”`} <small>(was “${esc(r.actual)}”)</small></li>`).join("");
+  const acts = (t.actions || []).map((a) => `<li class="${a.error ? "bad" : "ok"}"><b>${esc(a.tool)}</b> <code>${esc(JSON.stringify(a.args))}</code>${a.error ? ` <span class="late">${esc(a.error)}</span>` : a.result ? `<div class="snippet">${esc(a.result)}</div>` : ""}</li>`).join("");
+  return `<h3 class="lsub">${esc(title)}</h3><p><b>${t.matched ? "Conditions met" : "Conditions not met, nothing would run"}</b>${t.dry ? " (dry run)" : ""}</p>${rows ? `<ul class="trace">${rows}</ul>` : ""}${Object.keys(t.vars || {}).length ? `<p class="hint">Variables: ${Object.entries(t.vars).map(([k, v]) => `<code>${esc(k)}</code> = “${esc(v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : v)}”`).join(", ")}</p>` : ""}${acts ? `<p>${t.dry ? "Would do:" : "Did:"}</p><ul class="trace">${acts}</ul>` : ""}`;
+}
+async function paintRuns() {
+  $("#hRunsHead").hidden = !H.id; if (!H.id) { $("#hRuns").innerHTML = ""; return; }
+  try {
+    const { runs } = await api(`/api/hooks/${H.id}/runs`);
+    $("#hRuns").innerHTML = runs.length ? runs.map((r) => `<details class="hrun ${r.status}"><summary><span class="badge">${esc(r.status.replace("_", " "))}</span> ${esc(new Date(r.at).toLocaleString())}${r.detail.error ? ` <span class="late">${esc(r.detail.error.slice(0, 80))}</span>` : ""}</summary>${renderTrace({ ...r.detail, matched: r.matched }, "What happened")}</details>`).join("") : '<p class="empty small">Nothing yet.</p>';
+  } catch { /* ignore */ }
+}
+async function saveHook() {
+  let body;
+  try { body = hookBody(); } catch (e) { toast(e.message); return; }
+  if (!body.name) { toast("Give the hook a name"); return; }
+  const auth = collectAuth();
+  if (auth !== undefined) body.auth = auth;
+  if (H.sampleDirty && H.sample) body.sample = H.sample;
+  try {
+    const r = await api(H.id ? "/api/hooks/" + H.id : "/api/hooks", { method: H.id ? "PATCH" : "POST", body });
+    H.id = r.hook.id; H.newUrl = r.webhook_url || H.newUrl; H.hint = r.hook.webhook_hint; H.savedAuth = r.hook.trigger.auth || null; H.sampleDirty = false;
+    if (auth !== undefined) H.authMode = H.savedAuth && (H.savedAuth.headers.length || H.savedAuth.oauth) ? "keep" : "none";
+    state.hooks = (await api("/api/hooks")).hooks; toast("Hook saved");
+    if (!H.fields.length) { try { const sc = await api(`/api/hooks/${H.id}/schema`); H.sample = sc.sample; H.fields = sc.fields; } catch { /* none yet */ } }
+    paintHook();
+  } catch (e) { toast(e.message); }
+}
+async function testHook() {
+  let b;
+  try { b = hookBody(); } catch (e) { toast(e.message); return; }
+  if (!H.sample) { toast("There is no sample data yet. Fetch or paste one first."); return; }
+  const real = H.id && $("#hReal").checked;
+  if (real && !confirm("Really perform these actions now, using the sample data?")) return;
+  try {
+    const t = real ? await api(`/api/hooks/${H.id}/test`, { method: "POST", body: { payload: H.sample, dry: false, draft: { vars: b.vars, conditions: b.conditions, actions: b.actions } } })
+      : await api("/api/hooks/test", { method: "POST", body: { payload: H.sample, vars: b.vars, conditions: b.conditions, actions: b.actions } });
+    $("#hTrace").innerHTML = renderTrace(t, "Test result");
+    if (real) { toast("Done. Press Refresh to see new items."); paintRuns(); }
+  } catch (e) { toast(e.message); }
+}
+async function fetchSample() {
+  try {
+    const t = collectTrig(), auth = collectAuth(), r = await api("/api/hooks/inspect", { method: "POST", body: { trigger: t, ...(auth ? { auth } : {}), ...(H.id ? { hook_id: H.id } : {}) } });
+    if (!r.sample) { toast(r.note || "Nothing came back"); return; }
+    useSample(r); toast(`Got a sample (${r.count} item${r.count === 1 ? "" : "s"} found)`);
+  } catch (e) { toast(e.message); }
+}
+// ---- events
+$("#newHook").onclick = () => openHook(null);
+$("#hooks").onclick = (e) => { const c = e.target.closest(".hcard"); if (c) openHook(Number(c.dataset.id)); };
+$("#hBack").onclick = closeHook;
+$("#hType").onchange = () => { collectH(); H.type = $("#hType").value; H.trig = { every_minutes: 5, method: "GET", ...(H.type === H.trig.type ? H.trig : {}) }; H.fields = H.type === "schedule" ? [] : H.fields; paintTrig(); paintFields(); $("#hRunNow").hidden = !H.id || H.type === "webhook"; };
+$("#hAddVar").onclick = () => { collectH(); H.vars.push(["", ""]); paintVars(); };
+$("#hAddRule").onclick = () => { collectH(); H.rules.push({ path: "", op: "contains", value: "" }); paintRules(); };
+$("#hAddAct").onclick = () => { try { collectH(); } catch (e) { toast(e.message); return; } H.acts.push({ tool: "add_task", args: {} }); paintActs(); };
+$("#hSave").onclick = saveHook; $("#hTest").onclick = testHook;
+$("#hPasteUse").onclick = () => { try { const p = JSON.parse($("#hPasteText").value); api("/api/hooks/inspect", { method: "POST", body: { payload: p } }).then((r) => { useSample(r); toast("Sample set"); }).catch((e) => toast(e.message)); } catch { toast("That isn't valid JSON"); } };
+$("#hDelete").onclick = async () => { if (!confirm("Delete this hook and its history?")) return; await api("/api/hooks/" + H.id, { method: "DELETE" }); state.hooks = state.hooks.filter((h) => h.id !== H.id); closeHook(); toast("Hook deleted"); };
+$("#hRunNow").onclick = async () => { try { collectH(); const r = await api(`/api/hooks/${H.id}/run`, { method: "POST" }); toast(r.status || "Checked"); state.hooks = (await api("/api/hooks")).hooks; paintRuns(); } catch (e) { toast(e.message); } };
+$("#hookEdit").addEventListener("mousedown", (e) => { if (e.target.closest(".fchip")) e.preventDefault(); }); // keep focus in the box you were typing in
+$("#hookEdit").addEventListener("click", async (e) => {
+  const t = e.target;
+  if (t.closest(".fchip")) return pickField(t.closest(".fchip").dataset.path);
+  if (t.id === "hFetch") return fetchSample();
+  if (t.id === "hReload") { const sc = await api(`/api/hooks/${H.id}/schema`); if (!sc.sample) return toast("Nothing received yet"); H.sample = sc.sample; H.fields = sc.fields; return paintFields(); }
+  if (t.id === "hCopy") { navigator.clipboard?.writeText(H.newUrl); return toast("Copied"); }
+  if (t.id === "hRotate") { if (!confirm("The old address will stop working. Continue?")) return; const r = await api(`/api/hooks/${H.id}/rotate`, { method: "POST" }); H.newUrl = r.webhook_url; return paintTrig(); }
+  const rm = t.closest(".rmrow");
+  if (rm) { try { collectH(); } catch (er) { return toast(er.message); } const row = rm.closest(".vrow, .rrow, .arow"); if (row.matches(".vrow")) H.vars.splice([...document.querySelectorAll(".vrow")].indexOf(row), 1), paintVars(); else if (row.matches(".rrow")) H.rules.splice([...document.querySelectorAll(".rrow")].indexOf(row), 1), paintRules(); else H.acts.splice([...document.querySelectorAll(".arow")].indexOf(row), 1), paintActs(); }
+});
+$("#hookEdit").addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.id === "tMode") { $("#tEveryBox").hidden = t.value === "at"; $("#tAtBox").hidden = t.value !== "at"; }
+  else if (t.id === "tAuth") { H.auth = {}; paintAuth(); }
+  else if (t.id === "tPreset" && t.value) {
+    const p = HOOK_PRESETS[t.value];
+    $("#tUrl").value = p.url; $("#tItems").value = p.items; $("#tId").value = p.id; $("#tDetail").value = p.detail_url; $("#tHelp").textContent = p.help;
+    $("#tAuth").value = "oauth"; H.auth = { oauth: { token_url: p.token_url, scope: p.scope } }; paintAuth();
+    if (!H.vars.length) { H.vars = Object.entries(p.vars); paintVars(); }
+  } else if (t.classList.contains("ro")) { const v = t.closest(".rrow").querySelector(".rv"); v.hidden = ["exists", "not_exists"].includes(t.value); }
+  else if (t.classList.contains("at")) { try { collectH(); } catch { /* ignore half-typed JSON */ } const i = Number(t.closest(".arow").dataset.i); H.acts[i] = { tool: t.value, args: {} }; paintActs(); }
+});
+
+
 // ---------- lists: events ----------
 $("#showListed").onclick = () => { state.showListed = !state.showListed; render(); };
 $("#listSearch").oninput = () => renderLists();
